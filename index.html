@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v132 · verified on LinkedIn + email source)</title>
+<title>Tacoma Energy — Sales CRM (v133 · edit contact layout fix)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -989,7 +989,7 @@
         <div><label class="fld">Phone</label><input type="tel" id="cmPhone" placeholder="555-555-0000" /></div>
       </div>
       <div><label class="fld">LinkedIn URL <span style="font-weight:400;color:var(--muted)">(optional)</span></label><input type="url" id="cmLinkedin" placeholder="https://www.linkedin.com/in/..." />
-        <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" id="cmVerified" style="flex:0 0 auto" /> <span>Checked on LinkedIn today</span> <span id="cmVerifiedNote" style="font-weight:400;color:var(--muted);font-size:12px"></span></label></div>
+        <label style="display:flex;align-items:center;gap:7px;margin-top:8px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap"><input type="checkbox" id="cmVerified" style="flex:0 0 auto;width:auto;margin:0" /> <span>Checked on LinkedIn today</span> <span id="cmVerifiedNote" style="font-weight:400;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis"></span></label></div>
       <div class="frow">
         <div><label class="fld" for="cmState">State<span class="req" aria-hidden="true">*</span></label><select id="cmState" aria-required="true" onchange="onModalStateChange()"></select></div>
         <div><label class="fld" for="cmCity">City<span class="req" aria-hidden="true">*</span></label><select id="cmCity" aria-required="true"></select></div>
