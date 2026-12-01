@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v131 · agent builders grouped by city)</title>
+<title>Tacoma Energy — Sales CRM (v132 · verified on LinkedIn + email source)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -737,6 +737,7 @@
         <option value="never">Needs first touch</option>
         <option value="due">Follow-up due</option>
         <option value="new">New & untouched (90 days)</option>
+        <option value="needslook">Needs a look (not verified in 90 days)</option>
         <option value="active">Recently touched (30 days)</option>
         <option value="inactive">Inactive (former contacts)</option>
         <option value="client">✓ Clients (this division)</option>
@@ -975,10 +976,20 @@
       <div><label class="fld">Title / Position</label><input type="text" id="cmTitleField" list="cmTitleList" autocomplete="off" placeholder="Start typing — e.g. Purchasing Manager" oninput="onTitleInput()" onblur="onTitleBlur()" /><datalist id="cmTitleList"></datalist><div id="cmTitleHint" role="button" tabindex="0" onclick="undoTitleCorrection()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();undoTitleCorrection()}" style="display:none;font-size:11px;color:#1c7a2e;margin-top:3px;line-height:1.4;cursor:pointer"></div></div>
       <div class="frow">
         <div><label class="fld">Email</label><input type="email" id="cmEmail" oninput="onEmailInput()" placeholder="name@builder.com" />
+          <select id="cmEmailSource" onchange="window.__srcPicked=true" title="Where this address came from" style="margin-top:4px;font-size:12px;padding:4px 6px;color:var(--muted)">
+            <option value="">Email source — not recorded</option>
+            <option value="apollo-verified">Apollo-verified</option>
+            <option value="delivered">Delivered (a real email reached them)</option>
+            <option value="edith">From Edith intake</option>
+            <option value="rep">Entered by a rep</option>
+            <option value="pattern-guess">Pattern guess — unconfirmed</option>
+            <option value="bounced">Bounced</option>
+          </select>
           <div id="cmEmailHint" style="display:none;font-size:11px;color:#8a6212;margin-top:3px;line-height:1.4"></div></div>
         <div><label class="fld">Phone</label><input type="tel" id="cmPhone" placeholder="555-555-0000" /></div>
       </div>
-      <div><label class="fld">LinkedIn URL <span style="font-weight:400;color:var(--muted)">(optional)</span></label><input type="url" id="cmLinkedin" placeholder="https://www.linkedin.com/in/..." /></div>
+      <div><label class="fld">LinkedIn URL <span style="font-weight:400;color:var(--muted)">(optional)</span></label><input type="url" id="cmLinkedin" placeholder="https://www.linkedin.com/in/..." />
+        <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;font-weight:600;cursor:pointer"><input type="checkbox" id="cmVerified" style="flex:0 0 auto" /> <span>Checked on LinkedIn today</span> <span id="cmVerifiedNote" style="font-weight:400;color:var(--muted);font-size:12px"></span></label></div>
       <div class="frow">
         <div><label class="fld" for="cmState">State<span class="req" aria-hidden="true">*</span></label><select id="cmState" aria-required="true" onchange="onModalStateChange()"></select></div>
         <div><label class="fld" for="cmCity">City<span class="req" aria-hidden="true">*</span></label><select id="cmCity" aria-required="true"></select></div>
@@ -1449,6 +1460,104 @@ function contactStatus(cid) {
   return { key:'active', chip:'<span class="chip green">Touched</span>' };
 }
 function contactEdited(c) { return c.lastEdited || c.dateAdded || ''; }
+// ---- v132: "verified" tracking (Arick 2026-12-01) ----------------------------
+// lastEdited moves on every save, so it can't say whether anyone has looked at
+// the person. Four contact fields, synced to tblContacts like the others:
+//   verifiedOn / verifiedBy       — stamped ONLY when someone checked LinkedIn
+//   emailSource / emailSourceDate — where the address on file came from
+// Flow 4 keeps a column's workbook value when the payload leaves the field out,
+// so these four are sent only on a save that changes them (see editPayload).
+const EMAIL_SOURCES = ['apollo-verified', 'delivered', 'edith', 'rep', 'pattern-guess', 'bounced'];
+const EMAIL_SOURCE_LABEL = { 'apollo-verified': 'Apollo-verified', 'delivered': 'Delivered', 'edith': 'From Edith intake',
+  'rep': 'Entered by a rep', 'pattern-guess': 'pattern guess — unconfirmed', 'bounced': 'BOUNCED' };
+const VERIFY_STALE_DAYS = 90;
+// level: 'never' (blank), 'stale' (over 90 days), 'ok'.
+function verifiedInfo(c) {
+  if (!c || !c.verifiedOn) return { level: 'never', days: null };
+  const d = daysBetween(c.verifiedOn);
+  return { level: (d === null || d > VERIFY_STALE_DAYS) ? 'stale' : 'ok', days: d };
+}
+function needsLook(c) { return !!(c && c.active && verifiedInfo(c).level !== 'ok'); }
+function _shortDate(iso) { return iso ? fmtDate(iso).replace(/, \d{4}$/, '') : ''; }
+function verifiedTileHTML(c) {
+  const v = verifiedInfo(c);
+  if (v.level === 'never') return '<span class="chip red">never</span>';
+  const txt = esc(fmtDate(c.verifiedOn)) + (c.verifiedBy ? ' · ' + esc(c.verifiedBy) : '');
+  return v.level === 'stale' ? `<span class="chip amber" title="${v.days} days ago — over ${VERIFY_STALE_DAYS}">${txt}</span>` : txt;
+}
+function emailSourceLineHTML(c) {
+  if (!c.email) return '';
+  const src = c.emailSource || '';
+  const bad = src === 'pattern-guess' || src === 'bounced';
+  const txt = src ? (EMAIL_SOURCE_LABEL[src] || src) + (c.emailSourceDate && src !== 'pattern-guess' ? ' ' + _shortDate(c.emailSourceDate) : '') : 'source not recorded';
+  return `<div data-email-source style="font-size:11px;font-weight:${bad ? 800 : 600};margin-top:2px;color:${src === 'bounced' ? '#a8322a' : bad ? '#9a6f12' : 'var(--muted)'}">${esc(txt)}</div>`;
+}
+function _isoOrBlank(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : ''; }
+// What the source of the address in the Email box is, when nobody picked one.
+function predictEmailSource(email, oldEmail, oldSrc) {
+  if (!email) return '';
+  if (email === oldEmail) return oldSrc;
+  if (window.__lastGuess && email === String(window.__lastGuess).toLowerCase()) return 'pattern-guess';
+  return 'rep';
+}
+// Keep the modal's source dropdown in step with the Email box until someone picks.
+function syncEmailSourceUI() {
+  const sel = document.getElementById('cmEmailSource'), em = document.getElementById('cmEmail');
+  if (!sel || !em || window.__srcPicked) return;
+  sel.value = predictEmailSource(em.value.trim().toLowerCase(), String(window.__origEmail || '').toLowerCase(), window.__origEmailSource || '');
+}
+// The verified / email-source fields this save changes — and only those.
+function verifyFieldsForSave(old, email, opts) {
+  const out = {}, today = todayISO();
+  const box = document.getElementById('cmVerified');
+  if (opts.verified === true || (opts.verified === undefined && box && box.checked)) {
+    out.verifiedOn = _isoOrBlank(opts.verifiedOn) || today;
+    out.verifiedBy = String(opts.by || state.actingRep || currentUserName() || 'Unknown').trim();
+  }
+  const oldEmail = String(old.email || '').toLowerCase(), oldSrc = old.emailSource || '';
+  let src;
+  if (opts.emailSource) src = opts.emailSource;
+  else if (!email) src = '';
+  else if (window.__srcPicked) src = (document.getElementById('cmEmailSource') || {}).value || '';
+  else src = predictEmailSource(email, oldEmail, oldSrc);
+  if (src !== oldSrc || email !== oldEmail) {
+    out.emailSource = src;
+    out.emailSourceDate = src ? (_isoOrBlank(opts.emailSourceDate) || today) : '';
+  }
+  return out;
+}
+// Stamp a contact without opening the modal and without touching lastEdited.
+// For the agents and the backfill:
+//   stampContact('12345', { verified: true, by: 'Hygiene Sweep' })
+//   stampContact('12345', { emailSource: 'apollo-verified', emailSourceDate: '2026-11-18' })
+// Resolves to { ok, ...fields written } once the workbook write returns.
+function stampContact(cid, opts) {
+  opts = opts || {};
+  if (opts.emailSource && !EMAIL_SOURCES.includes(opts.emailSource)) throw new Error('stampContact: emailSource must be one of ' + EMAIL_SOURCES.join(', '));
+  const contacts = getContacts();
+  const c = contacts.find(x => x.contactId === String(cid));
+  if (!c) throw new Error('stampContact: unknown contactId "' + cid + '"');
+  const vf = {}, today = todayISO();
+  if (opts.verified === true) {
+    vf.verifiedOn = _isoOrBlank(opts.verifiedOn) || today;
+    vf.verifiedBy = String(opts.by || state.actingRep || currentUserName() || 'Unknown').trim();
+  }
+  if (opts.emailSource) { vf.emailSource = opts.emailSource; vf.emailSourceDate = _isoOrBlank(opts.emailSourceDate) || today; }
+  if (!Object.keys(vf).length) return Promise.resolve({ ok: false });
+  Object.assign(c, vf);
+  saveContacts(contacts);
+  return pushPA('editContact', editPayload(c, vf)).then(ok => Object.assign({ ok: ok }, vf));
+}
+// A bounce logged as "Bad contact info" on an Email touch marks the address.
+function markEmailBounced(cid, date) {
+  const contacts = getContacts();
+  const c = contacts.find(x => x.contactId === cid);
+  if (!c || !c.email || c.emailSource === 'bounced') return;
+  const vf = { emailSource: 'bounced', emailSourceDate: _isoOrBlank(date) || todayISO() };
+  Object.assign(c, vf);
+  saveContacts(contacts);
+  pushPA('editContact', editPayload(c, vf));
+}
 function contactFreshness(c) {
   const d = contactEdited(c);
   if (!d) return { label:'—', stale:false, days:null };
@@ -2068,8 +2177,11 @@ function updateSyncBadge() {
 // row" maps all 12 columns, so a partial payload blanks the unmapped columns
 // (name/email/company/etc.) in SharePoint. Every edit must send the whole record.
 // Active/Hot serialize as "Yes"/"" to match how the read parses them back.
-function editPayload(c) {
-  return {
+// v132: `extra` carries verifiedOn / verifiedBy / emailSource / emailSourceDate
+// ONLY when this save changes them. Left out, Flow 4 keeps what the workbook
+// has — so a tab holding an older copy can't wipe a stamp another device made.
+function editPayload(c, extra) {
+  return Object.assign({
     contactId:  c.contactId,
     company:    c.company   || '',
     linkedin:   c.linkedin  || '',
@@ -2083,7 +2195,7 @@ function editPayload(c) {
     active:     c.active ? 'Yes' : 'No',
     lastEdited: c.lastEdited || '',
     hot:        c.hot ? 'Yes' : ''
-  };
+  }, extra || {});
 }
 
 // ---- Contact sync (Flow 1 — Read Contacts) ----
@@ -2332,6 +2444,10 @@ async function _readContactsFromSharePoint() {
         active:     /^(yes|y|true|1|active)$/i.test(String(r['Active'] == null ? '' : r['Active']).trim()),
         dateAdded:  normDate(r['Date Added']),
         lastEdited: normDate(r['Last Edited']),
+        verifiedOn:      normDate(r['Verified On']),
+        verifiedBy:      r['Verified By']  || '',
+        emailSource:     r['Email Source'] || '',
+        emailSourceDate: normDate(r['Email Source Date']),
         hot:        isHot
       };
     });
@@ -2946,6 +3062,16 @@ function _agentPage(everything, pageNo){
       </div>
     </div>`;
 }
+// v132: one line on page 1 — share of active contacts checked on LinkedIn in the
+// last 90 days, overall and for the markets with the most verified contacts.
+function _verifiedLine(active){
+  var tot=active.length, ok=0, m={};
+  active.forEach(function(c){ var k=[c.city,c.state].filter(Boolean).join(', '); if(!k) k='(no city)'; var b=m[k]=m[k]||{n:0,ok:0}; b.n++; if(verifiedInfo(c).level==='ok'){ b.ok++; ok++; } });
+  var top=Object.keys(m).filter(function(k){ return m[k].ok>0; }).sort(function(a,b){ return m[b].ok-m[a].ok || a.localeCompare(b); }).slice(0,5)
+    .map(function(k){ return esc(k)+' <b style="color:#12263a">'+Math.round(m[k].ok/m[k].n*100)+'%</b>'; });
+  var pct=tot?Math.round(ok/tot*100):0;
+  return `<div data-verified-line style='display:flex;font-size:11px;color:#687d92;margin:-3px 0 8px'><span style='background:#eef4fa;border-left:3px solid #6e5a9c;padding:5px 11px;border-radius:0 5px 5px 0'><b style='color:#12263a'>Verified on LinkedIn in ${VERIFY_STALE_DAYS} days: ${pct}%</b> of ${tot.toLocaleString()} active contacts${top.length?' \u00b7 '+top.join(' \u00b7 '):''}</span></div>`;
+}
 function buildReportHTML(){
   // v126: team numbers are people only; the agent gets its own page (_agentPage).
   var everything=getTouches();
@@ -2991,6 +3117,7 @@ function buildReportHTML(){
     </td></tr></table>`;
   html+=`<div style='display:flex;font-size:11px;color:#687d92;margin-bottom:8px'><span style='background:#eef4fa;border-left:3px solid #1395d3;padding:5px 11px;border-radius:0 5px 5px 0'><b style='color:#12263a'>As of ${_stamp}</b> \u00b7 later touches excluded \u00b7 coverage ${cov}% of ${totC.toLocaleString()} active contacts</span></div>`;
 
+  html+=_verifiedLine(contacts);   // v132
   // ---- Team section ----
   html+=_sectionHead('1','Team Overview','all reps combined \u00b7 people only (Outreach Agent reported separately)','#06a951');
   html+=_kpiCards(all, {accent:'#06a951', stats:statsFor(all)});
@@ -3552,6 +3679,18 @@ function coverageStats(days) {
 // Clicking the coverage KPI answers the question the number raises: which
 // builders specifically haven't we reached? Scoped to the same timeframe and
 // territory filter as the card, so the list matches the percentage.
+// v132: dashboard "Verified in 90 days" tile -> the Needs a look list, in the
+// same state/city scope as the coverage panel.
+function openNeedsLook() {
+  const g = dashGeoFilter();
+  switchView('contacts');
+  ['contactSearch','contactCompanyFilter','contactRepFilter'].forEach(function(id){ var el=document.getElementById(id); if(el) el.value=''; });
+  const st = document.getElementById('contactStateFilter'), ci = document.getElementById('contactCityFilter');
+  if (st) { st.value = g.state || ''; try { onContactStateChange(); } catch (e) {} }
+  if (ci) ci.value = g.city || '';
+  document.getElementById('contactStatusFilter').value = 'needslook';
+  renderContacts();
+}
 function openCoverage(kind) {
   const _cw = document.getElementById('dashCovWindow');
   const days = _cw ? (parseInt(_cw.value, 10) || 0) : 180;
@@ -3683,7 +3822,9 @@ function renderDashboard() {
     _covBox.innerHTML = `
     <div class="kpi k-untouched clickable" onclick="openCoverage('builder')" title="See which builder divisions have and haven't been contacted"><div class="kpi-top"><label>Builder divisions</label><span class="kpi-ico">\u{1F3D8}\uFE0F</span></div><div class="num tnum" data-to="${_cov.builderPct}" data-suffix="%">0</div><div class="sub"><b>${_cov.buildersHit.toLocaleString()}</b>&nbsp;of ${_cov.builders.toLocaleString()} reached</div></div>
     <div class="kpi k-reached"><div class="kpi-top"><label>Contacts</label><span class="kpi-ico">\u{1F3AF}</span></div><div class="num tnum" data-to="${_cov.contactPct}" data-suffix="%">0</div><div class="sub"><b>${_cov.contactsHit.toLocaleString()}</b>&nbsp;of ${_cov.contacts.toLocaleString()} reached</div></div>
-    <div class="kpi k-reach"><div class="kpi-top"><label>Markets</label><span class="kpi-ico">\u{1F5FA}️</span></div><div class="num tnum" data-to="${_cov.marketPct}" data-suffix="%">0</div><div class="sub"><b>${_cov.marketsHit.toLocaleString()}</b>&nbsp;of ${_cov.markets.toLocaleString()} cities reached</div></div>`;
+    <div class="kpi k-reach"><div class="kpi-top"><label>Markets</label><span class="kpi-ico">\u{1F5FA}️</span></div><div class="num tnum" data-to="${_cov.marketPct}" data-suffix="%">0</div><div class="sub"><b>${_cov.marketsHit.toLocaleString()}</b>&nbsp;of ${_cov.markets.toLocaleString()} cities reached</div></div>
+    ${(function(){ const cs = getContacts().filter(c => c.active && contactInDashGeo(c)); const ok = cs.filter(c => verifiedInfo(c).level === 'ok').length; const pct = cs.length ? Math.round(ok / cs.length * 100) : 0;
+      return `<div class="kpi k-due clickable" data-verified-kpi onclick="openNeedsLook()" title="Checked on LinkedIn in the last ${VERIFY_STALE_DAYS} days. Click for the contacts that need a look."><div class="kpi-top"><label>Verified in ${VERIFY_STALE_DAYS} days</label><span class="kpi-ico">\u2714\uFE0F</span></div><div class="num tnum" data-to="${pct}" data-suffix="%">0</div><div class="sub"><b>${ok.toLocaleString()}</b>&nbsp;of ${cs.length.toLocaleString()} active \u00b7 needs a look \u2192</div></div>`; })()}`;
     document.querySelectorAll('#dashCoverage .num').forEach(el => animateNum(el, el.dataset.to));
   }
 
@@ -4220,6 +4361,7 @@ function useGuessedEmail(){
   em.value=g; window.__lastGuess=g; window.__offeredEmail=null;
   var conf=_emailConfidence(document.getElementById('cmCompany').value);
   if(hint){ hint.textContent=conf[0]; hint.style.color=conf[1]; hint.style.display=''; }
+  syncEmailSourceUI();
   checkDup();
 }
 function maybeGuessEmail(){
@@ -4280,6 +4422,7 @@ function onEmailInput(){
   // and not running it was why typing "dmez" produced no suggestion at all.
   if(em && !em.value.trim()) window.__lastGuess=undefined;
   maybeGuessEmail();
+  syncEmailSourceUI();
   checkDup();
 }
 // A forgotten filter looks identical to missing data. Six filters live on this
@@ -4347,6 +4490,7 @@ function renderContacts() {
       // not a per-contact status like never/due/active — so skip the checks.
       if (statusF === 'inactive') { /* set already filtered to inactive */ }
       else if (statusF === 'hot') { if (!c.hot) return false; }
+      else if (statusF === 'needslook') { if (!needsLook(c)) return false; }
       else if (statusF === 'new') { if (lastTouch(c.contactId)) return false; const _ad = contactEdited(c); if (!_ad || daysBetween(_ad) > 90) return false; }
       else if (statusF === 'active') { const _lt = lastTouch(c.contactId); if (!_lt || daysBetween(_lt.date) > 30) return false; }
       else if (statusF === 'client') { if (!isClientDivision(c.company, c.city, c.state)) return false; }
@@ -4371,6 +4515,15 @@ function renderContacts() {
   });
   const builders = Object.values(groups).sort((a,b) => { const aClean = /^[A-Za-z0-9]/.test(a.company); const bClean = /^[A-Za-z0-9]/.test(b.company); if (aClean !== bClean) return aClean ? -1 : 1; return a.company.localeCompare(b.company) || a.city.localeCompare(b.city); });
 
+  // v132 "Needs a look" is the hygiene queue: group it by market (state, city),
+  // with a header per market, instead of one alphabetical run of builders.
+  const _byMarket = statusF === 'needslook';
+  const _mktCount = {};
+  if (_byMarket) {
+    builders.forEach(b => { const k = (b.city || '—') + ', ' + (b.state || '—'); _mktCount[k] = (_mktCount[k] || 0) + b.contacts.length; });
+    builders.sort((a, b) => String(a.state || '').localeCompare(String(b.state || '')) || String(a.city || '').localeCompare(String(b.city || '')) || String(a.company || '').localeCompare(String(b.company || '')));
+  }
+  let _prevMkt = null;
   document.getElementById('contactCount').textContent =
     `${builders.length} builder${builders.length===1?'':'s'} · ${contacts.length} contact${contacts.length===1?'':'s'}`;
 
@@ -4408,7 +4561,9 @@ function renderContacts() {
     }).join('');
 
     const isClient = isClientDivision(b.company, b.city, b.state);
-    return `<div class="builder-card ${open?'open':''}${isClient?' is-client':''}">
+    let _mktHead = '';
+    if (_byMarket) { const k = (b.city || '—') + ', ' + (b.state || '—'); if (k !== _prevMkt) { _prevMkt = k; _mktHead = `<div data-mkt-head style="margin:14px 2px 6px;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--navy)">${esc(k)} <span style="font-weight:600;color:var(--muted);text-transform:none;letter-spacing:0">· ${_mktCount[k]} to look at</span></div>`; } }
+    return _mktHead + `<div class="builder-card ${open?'open':''}${isClient?' is-client':''}">
       <div class="builder-head" onclick="toggleBuilder('${escArg(b.company+'|'+b.city+'|'+b.state)}')">
         <div>
           <div class="builder-name">${esc(b.company)}${clientMark(b.company, b.city, b.state)}${clientElsewhereNote(b.company, b.city, b.state)}${hotN?` <span class="chip hot">🔥 ${hotN}</span>`:''}</div>
@@ -4466,12 +4621,12 @@ function renderContactDetail(cid) {
       <h3>${flameIcon(c, 18)} ${esc(c.first)} ${esc(c.last)} ${c.hot?'<span class="chip hot">🔥 Hot Lead</span>':''}</h3>
       <div class="role">${esc(c.company)} · ${esc(c.title||'—')}<br>${esc(c.city)}, ${esc(c.state)}${clientMark(c.company, c.city, c.state)}${clientElsewhereNote(c.company, c.city, c.state)}</div>
       <div class="info-grid">
-        <div class="info-box"><label>Email</label><strong><a href="mailto:${esc(c.email)}">${esc(c.email||'—')}</a></strong></div>
+        <div class="info-box"><label>Email</label><strong><a href="mailto:${esc(c.email)}">${esc(c.email||'—')}</a></strong>${emailSourceLineHTML(c)}</div>
         <div class="info-box"><label>Phone</label><strong><a href="tel:${esc(phoneHref(c.phone))}">${esc(formatPhone(c.phone) || '—')}</a></strong></div>
         <div class="info-box"><label>LinkedIn</label><strong>${c.linkedin?`<a href="${esc(c.linkedin)}" target="_blank" rel="noopener">View profile ↗</a>`:'—'}</strong></div>
         <div class="info-box"><label>Last Rep</label><strong>${(() => { const lt = lastTouch(c.contactId); return lt ? repChip(lt.rep) : '<span style="color:var(--muted)">— none yet —</span>'; })()}</strong></div>
         <div class="info-box"><label>Contact ID</label><strong>${c.contactId}</strong></div>
-        <div class="info-box"><label>Last Edited</label><strong>${contactEdited(c)?fmtDate(contactEdited(c)):'—'}</strong></div>
+        <div class="info-box" data-verified-tile title="Last edited ${contactEdited(c)?esc(fmtDate(contactEdited(c))):'—'}"><label>Verified on LinkedIn</label><strong>${verifiedTileHTML(c)}</strong></div>
       </div>
       ${(() => { const f = contactFreshness(c); return f.stale ? `<div class="context-note" style="background:var(--amber-light);border-color:#f0d28a;color:#7a5200">⚠ This contact hasn't been updated in ${Math.round(f.days/30)} months — worth confirming their employer and title are still current.</div>` : ''; })()}
       ${fu ? `<div class="context-note" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -5096,6 +5251,7 @@ async function saveTouch() {
       autoHot = true;
     }
   }
+  if (entry.result === 'Bad contact info' && entry.method === 'Email') markEmailBounced(cid, entry.date);   // v132
 
   closeTouchModal();
   toast(autoHot ? ('🔥 Logged — flagged Hot (' + entry.result + ')') : (isEdit ? 'Touch updated' : 'Touch logged'));
@@ -5162,6 +5318,7 @@ function logAgentTouch(t) {
       pushPA('editContact', editPayload(c));
     }
   }
+  if (entry.result === 'Bad contact info' && entry.method === 'Email') markEmailBounced(cid, entry.date);   // v132
 
   // Refresh whatever is on screen, without moving anyone off what they're viewing.
   if (state.view==='contacts') { renderContacts(); if (state.selectedContact === cid) renderContactDetail(cid); }
@@ -5218,7 +5375,13 @@ function openContactModal(cid) {
   // without nagging on every edit.
   window.__origCompany = _editing ? (_editing.company || '') : '';
   window.__origEmail   = _editing ? (_editing.email   || '') : '';
+  window.__origEmailSource = _editing ? (_editing.emailSource || '') : '';
+  window.__srcPicked   = false;
   window.__lastGuess   = undefined;
+  { const vb = document.getElementById('cmVerified'); if (vb) vb.checked = false;
+    const vn = document.getElementById('cmVerifiedNote');
+    if (vn) vn.textContent = _editing && _editing.verifiedOn ? '· last ' + _shortDate(_editing.verifiedOn) + (_editing.verifiedBy ? ', ' + _editing.verifiedBy : '') : '· never verified';
+    const ss = document.getElementById('cmEmailSource'); if (ss) ss.value = window.__origEmailSource; }
   { const h = document.getElementById('cmEmailHint'); if (h) h.style.display = 'none'; }
   // Same for the builder hint. Leaving it up meant a "Did you mean D.R. Horton?"
   // raised while editing one contact reappeared over the next contact's builder,
@@ -5263,6 +5426,7 @@ function openContactModal(cid) {
   // Evaluate once on open so a record already holding a wrong-domain address
   // surfaces the offer without the rep having to touch anything.
   maybeGuessEmail();
+  syncEmailSourceUI();
   document.getElementById('contactModal').classList.add('open');
 }
 function closeContactModal() { document.getElementById('contactModal').classList.remove('open'); editingContactId = null; var _b=document.getElementById('cmSaveBtn'); if(_b){ _b.disabled=false; _b.textContent='Save Contact'; } }
@@ -5671,7 +5835,13 @@ function capName(s) {
   if (!allLower && !allUpper) return n;      // mixed case = deliberate, hands off
   return _capWord(n.toLowerCase());
 }
-async function saveContact() {
+// v132: optional `opts` for the agents (the modal's Save button passes none):
+//   saveContact({ verified: true, by: 'Hygiene Sweep' })   — stamp Verified on LinkedIn
+//   saveContact({ emailSource: 'apollo-verified' })        — say where the address came from
+// (optional verifiedOn / emailSourceDate 'YYYY-MM-DD' for back-dating.)
+async function saveContact(opts) {
+  opts = (opts && typeof opts === 'object' && !(typeof Event !== 'undefined' && opts instanceof Event)) ? opts : {};
+  if (opts.emailSource && !EMAIL_SOURCES.includes(opts.emailSource)) throw new Error('saveContact: emailSource must be one of ' + EMAIL_SOURCES.join(', '));
   // Required: First, Last, Company, City, State — for adds and edits alike.
   // Checked before anything else (including the double-click guard below) so a
   // blocked save writes nothing, queues nothing and leaves the button usable.
@@ -5705,11 +5875,12 @@ async function saveContact() {
   let syncAction, syncPayload;
   if (editingContactId) {
     const c = contacts.find(x => x.contactId === editingContactId);
-    Object.assign(c, payload);
+    const vf = verifyFieldsForSave(c, payload.email, opts);   // v132: only what this save changes
+    Object.assign(c, payload, vf);
     saveContacts(contacts);
     state.selectedContact = editingContactId;
     syncAction = 'editContact';
-    syncPayload = editPayload(c);   // full record (c already carries active/hot from the loaded book)
+    syncPayload = editPayload(c, vf);   // full record (c already carries active/hot from the loaded book)
     toast('Contact updated');
   } else {
     // GUARDRAIL: refuse to create a contact (and mint an ID) unless the real
@@ -5727,7 +5898,9 @@ async function saveContact() {
     // contact list with whatever the workbook returns, and a row written
     // seconds ago may not be readable yet — this marks the contact as
     // recently-created so the refresh keeps it instead of wiping it.
-    const entry = { contactId:newId, active:true, hot:false, dateAdded: todayISO(), _localAt: Date.now(), ...payload };
+    const entry = { contactId:newId, active:true, hot:false, dateAdded: todayISO(), _localAt: Date.now(),
+                    verifiedOn:'', verifiedBy:'', emailSource:'', emailSourceDate:'', ...payload,
+                    ...verifyFieldsForSave({}, payload.email, opts) };
     contacts.push(entry);
     saveContacts(contacts);
     state.selectedContact = newId;
