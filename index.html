@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v130 · follow-ups on report page 1)</title>
+<title>Tacoma Energy — Sales CRM (v131 · agent builders grouped by city)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -2925,10 +2925,16 @@ function _agentPage(everything, pageNo){
   var rows=[['Emails sent'].concat(cuts.map(function(cut){ return sends.filter(function(t){ return !cut || t.date>=cut; }).length; })),
             ['Emails per workday'].concat(perDay),
             ['Builders hit'].concat(cuts.map(function(cut){ return Object.keys(divs(cut)).length; }))];
-  var wk=divs(cuts[0]);
-  var names=Object.keys(wk).map(function(k){ return wk[k]; }).sort(function(a,b){ return a.company.localeCompare(b.company) || a.loc.localeCompare(b.loc); })
-    .map(function(d){ return esc(d.company) + (d.loc ? ' (' + esc(d.loc) + ')' : ''); });
-  var list = names.length ? `<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:7px 0 1px'>Builders hit this week</div><div data-agent-builders style='font-size:11.5px;line-height:1.4;color:#2c3e50'>${names.join(' · ')}</div>` : '';
+  // v131 (Arick 2026-12-01): this week's builders grouped under a header per
+  // city instead of one long list. Cities with the most builders first.
+  var wk=divs(cuts[0]), byLoc={};
+  Object.keys(wk).forEach(function(k){ var d=wk[k], l=d.loc||'Other'; (byLoc[l]=byLoc[l]||[]).push(d.company); });
+  var locs=Object.keys(byLoc).sort(function(x,y){ return byLoc[y].length-byLoc[x].length || x.localeCompare(y); });
+  var list = locs.length ? `<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:7px 0 2px'>Builders hit this week</div>` + locs.map(function(l){
+    var cos=byLoc[l].slice().sort(function(x,y){ return x.localeCompare(y); });
+    return `<div data-agent-loc style='margin:0 0 4px'><div style='font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:${col}'>${esc(l)} <span style='color:#8a99a9;font-weight:400'>(${cos.length})</span></div>` +
+      `<div style='font-size:11.5px;line-height:1.35;color:#2c3e50;padding-left:10px'>${cos.map(esc).join(' · ')}</div></div>`;
+  }).join('') : '';
   var badge = rows[0][1]>0 ? `<span style='background:#06a951;color:#fff;font-size:9px;padding:2px 8px;border-radius:9px;font-weight:800;letter-spacing:.4px'>ACTIVE</span>` : `<span style='background:#687d92;color:#fff;font-size:9px;padding:2px 8px;border-radius:9px;font-weight:800;letter-spacing:.4px'>NO SENDS</span>`;
   return _sectionHead(pageNo, 'Outreach Agent (AI)', 'not counted in team totals' + (firstSend ? ' \u00b7 sending since ' + esc(fmtDate(firstSend)) : ''), col) +
     `<div data-agent-block style='margin-top:6px;border:1px solid #dbe6f0;border-radius:9px;overflow:hidden'>
