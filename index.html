@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v129 · agent per-workday through yesterday)</title>
+<title>Tacoma Energy — Sales CRM (v130 · follow-ups on report page 1)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -2739,6 +2739,34 @@ function _weekList(groups, cap){
     `${head}${rows}${more}</table>`;
 }
 function _bizDays(fromISO){ var from=new Date(fromISO+'T00:00:00'); var to=new Date(); var n=0; var d=new Date(from); while(d<=to){ var wd=d.getDay(); if(wd>=1&&wd<=5) n++; d.setDate(d.getDate()+1); } return n||1; }
+// v130 (Arick 2026-12-01: "follow ups due are getting really bad"): follow-ups
+// by owner (rep of the contact's last touch, as everywhere else), people only.
+// overdue = follow-up date before today; week = due today through the next 6 days.
+function _fuByRep(){
+  var today=todayISO(), m={};
+  getContacts().forEach(function(c){
+    if(!c.active) return;
+    var fu=nextFollowUp(c.contactId); if(!fu) return;
+    var lt=lastTouch(c.contactId), o=lt?lt.rep:'Unassigned';
+    if(o===AGENT_REP) return;
+    var b=m[o]=m[o]||{overdue:0, oldest:0, week:0};
+    var d=daysBetween(fu);
+    if(d>0){ b.overdue++; if(d>b.oldest) b.oldest=d; }
+    else if(d>=-6) b.week++;
+  });
+  return m;
+}
+function _fuStrip(){
+  var m=_fuByRep(), reps=REPS.filter(function(r){ return r!=='Unassigned'; });
+  Object.keys(m).forEach(function(r){ if(r!=='Unassigned' && reps.indexOf(r)<0 && (m[r].overdue||m[r].week)) reps.push(r); });
+  reps.sort(function(a,b){ return ((m[b]||{}).overdue||0)-((m[a]||{}).overdue||0); });
+  var tot=0, week=0;
+  var parts=reps.map(function(r){ var b=m[r]||{overdue:0,oldest:0,week:0}; tot+=b.overdue; week+=b.week;
+    return b.overdue ? `<b style='color:#a8322a'>${esc(r)} ${b.overdue}</b> <span style='color:#8a99a9'>(oldest ${b.oldest}d)</span>` : `<span style='color:#06753a;font-weight:700'>${esc(r)} 0</span>`; });
+  var bg=tot?'#fdecea':'#e9f7ef', bd=tot?'#f3c4bf':'#b5e3c6';
+  return `<div data-fu-strip style='border:1px solid ${bd};border-radius:8px;padding:5px 14px;background:${bg};margin:5px 0;font-size:12px;line-height:1.35'>`+
+    `<b style='font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:#0c2d47'>\u23f0 Overdue follow-ups: ${tot}</b> &nbsp;${parts.join(' \u00b7 ')} <span style='color:#687d92'>&nbsp;\u00b7&nbsp; ${week} due this week</span></div>`;
+}
 function _hotList(){
   var hot=sortHotStaleFirst(getContacts().filter(function(c){return c.active && c.hot;}));   // v126: stale first
   if(!hot.length) return `<div style='color:#a9b7c6;font-size:12px;margin:2px 0 10px'>none currently flagged</div>`;
@@ -2971,6 +2999,7 @@ function buildReportHTML(){
       <div style='font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#b5711f;margin-bottom:4px'>\ud83d\udd25 Hot leads (${_hotFor(null)})</div>
       ${_hotList()}
     </div>`;
+  html+=_fuStrip();   // v130
 
   // Trajectory — turns this week's number into a direction the CEO can read
   // at a glance, which the KPI cards alone can't convey.
