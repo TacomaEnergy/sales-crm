@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v135 · saved-work check reads the workbook fresh)</title>
+<title>Tacoma Energy — Sales CRM (v136 · Arick off the sales report)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -1090,6 +1090,10 @@ const AGENT_REPLY_RESULTS = ['Spoke with contact', 'Not interested'];
 // People who aren't sales reps: Arick answers every reply himself before any
 // handoff, so his own touches don't count as "handed to a rep".
 const NOT_A_HANDOFF_REP = [AGENT_REP, 'Unassigned', 'Arick'];
+// v136: people who log notes in the CRM but aren't sales reps. Their touches are
+// left out of the weekly report entirely (no rep page, not in team totals).
+// Arick 2026-12-02: "take arick off the sales report... I was just making a note".
+const NOT_ON_REPORT = ['Arick'];
 // High-intent touch outcomes that auto-promote a contact to Hot (the lightweight
 // pipeline). Reps just pick the result; logging one of these flags the lead.
 const HOT_RESULTS = ['Pricing sent'];
@@ -2946,7 +2950,7 @@ function _fuByRep(){
 }
 function _fuStrip(){
   var m=_fuByRep(), reps=REPS.filter(function(r){ return r!=='Unassigned'; });
-  Object.keys(m).forEach(function(r){ if(r!=='Unassigned' && reps.indexOf(r)<0 && (m[r].overdue||m[r].week)) reps.push(r); });
+  Object.keys(m).forEach(function(r){ if(r!=='Unassigned' && NOT_ON_REPORT.indexOf(r)<0 && reps.indexOf(r)<0 && (m[r].overdue||m[r].week)) reps.push(r); });
   reps.sort(function(a,b){ return ((m[b]||{}).overdue||0)-((m[a]||{}).overdue||0); });
   var tot=0, week=0;
   var parts=reps.map(function(r){ var b=m[r]||{overdue:0,oldest:0,week:0}; tot+=b.overdue; week+=b.week;
@@ -3146,7 +3150,7 @@ function _verifiedLine(active){
 }
 function buildReportHTML(){
   // v126: team numbers are people only; the agent gets its own page (_agentPage).
-  var everything=getTouches();
+  var everything=getTouches().filter(function(t){ return NOT_ON_REPORT.indexOf(t.rep)<0; });   // v136
   var all=everything.filter(isHumanTouch);
   var wins=[cutoffFor(7),cutoffFor(30),cutoffFor('ytd')];
   var contacts=getContacts().filter(function(c){return c.active;});
