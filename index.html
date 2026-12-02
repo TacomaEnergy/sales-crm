@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v134 · clearing a follow-up sticks)</title>
+<title>Tacoma Energy — Sales CRM (v135 · saved-work check reads the workbook fresh)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -1941,7 +1941,50 @@ function forgetWrite(contactId, touchId) {
 // Compare this device's ledger against what's actually in the workbook.
 // Only meaningful once live server data has loaded, otherwise everything
 // would look "missing" simply because we haven't read the workbook yet.
-function reconcileWrites() {
+// A write this recent may simply not be readable in Excel yet. Calling it
+// "missing" invites a re-send, and a re-send of something that did land writes
+// a second copy of the row.
+const RECONCILE_GRACE_MS = 15 * 60 * 1000;
+// v135: read the workbook FRESH before judging anything missing. The cached
+// lists can be from an earlier session (crm_contacts_source stays 'live' in
+// storage), so contacts added since then looked missing and every Re-send
+// added them again. Returns Sets of IDs straight from the workbook rows, or
+// null for a kind whose read was partial (can't prove absence from a partial read).
+async function freshServerSets() {
+  const out = { contacts: null, touches: null };
+  const [c, t] = await Promise.all([
+    POWER_AUTOMATE.readContacts ? fetchPages(POWER_AUTOMATE.readContacts, 40, 256).catch(() => null) : null,
+    POWER_AUTOMATE.readTouches  ? fetchPages(POWER_AUTOMATE.readTouches, 40, 256).catch(() => null)  : null
+  ]);
+  if (c && !c.failedPages.length && c.rows.length)
+    out.contacts = new Set(c.rows.filter(r => r && r['Contact ID']).map(r => String(r['Contact ID'])));
+  if (t && !t.failedPages.length && t.rows.length)
+    out.touches = new Set(t.rows.filter(r => r && r['Touch ID'] && r['Contact ID']).map(r => String(r['Contact ID']) + '|' + String(r['Touch ID'])));
+  return out;
+}
+function reconcileWrites(fresh) {
+  // With fresh sets (v135) we judge only against what the workbook returned just
+  // now; a kind whose fresh read was partial goes to "unverified", never "missing".
+  if (fresh) {
+    const log = getWriteLog();
+    const out = { confirmed: [], pending: [], missing: [], unverified: [] };
+    const q = getPending().filter(w => w.payload);
+    const queuedTouches  = new Set(q.filter(w => w.payload.touchId).map(w => w.payload.contactId + '|' + w.payload.touchId));
+    const queuedContacts = new Set(q.filter(w => !w.payload.touchId && w.payload.contactId).map(w => String(w.payload.contactId)));
+    const now = Date.now();
+    for (const e of log) {
+      const isC = e.kind === 'contact';
+      const set = isC ? fresh.contacts : fresh.touches;
+      const key = isC ? String(e.contactId) : e.key;
+      if (!set) { out.unverified.push(e); continue; }
+      if (!isC && e.action === 'deleteTouch') { if (!set.has(key)) out.confirmed.push(e); else out.pending.push(e); continue; }
+      if (set.has(key)) out.confirmed.push(e);
+      else if ((isC ? queuedContacts : queuedTouches).has(key)) out.pending.push(e);
+      else if (now - (e.ts || 0) < RECONCILE_GRACE_MS) out.pending.push(e);
+      else out.missing.push(e);
+    }
+    return out;
+  }
   // Each kind is checked against its OWN source. If contacts haven't loaded yet
   // we simply skip contact entries rather than reporting them missing — and we
   // never block a touch audit just because the contact list is still coming in.
@@ -1974,14 +2017,28 @@ function reconcileWrites() {
   return out;
 }
 
-function openReconcile() {
-  const r = reconcileWrites();
+let _reconcileBusy = false;
+async function openReconcile(opts) {
+  opts = opts || {};
   const body = document.getElementById('reconcileBody');
   const btn = document.getElementById('rcResendBtn');
+  const modal = document.getElementById('reconcileModal');
+  if (_reconcileBusy) return;
+  _reconcileBusy = true;
   btn.style.display = 'none';
+  if (!opts.auto) {
+    body.innerHTML = `<div style="font-size:14px;line-height:1.6">Checking the workbook\u2026 this reads it fresh and takes a few seconds.</div>`;
+    modal.classList.add('open');
+  }
+  let r;
+  try { r = reconcileWrites(await freshServerSets()); }
+  catch (e) { console.error('reconcile read failed', e); r = null; }
+  finally { _reconcileBusy = false; }
+  // The background check only interrupts the rep when the fresh read agrees.
+  if (opts.auto && !(r && r.missing.length)) return;
   if (!r) {
-    body.innerHTML = `<div style="font-size:14px;line-height:1.6">The app hasn't finished loading data from the workbook yet, so it can't verify anything right now. Give it a few seconds and try again.</div>`;
-  } else if (!r.confirmed.length && !r.pending.length && !r.missing.length) {
+    body.innerHTML = `<div style="font-size:14px;line-height:1.6">Couldn't read the workbook just now, so nothing can be verified. Try again in a minute.</div>`;
+  } else if (!r.confirmed.length && !r.pending.length && !r.missing.length && !(r.unverified||[]).length) {
     body.innerHTML = `<div style="font-size:14px;line-height:1.6">Nothing has been logged from this device yet, so there's nothing to check.</div>`;
   } else {
     const row = (color, label, n, note) => `<div style="display:flex;align-items:center;gap:11px;padding:11px 13px;border:1px solid var(--border);border-left:4px solid ${color};border-radius:9px;background:#fff">
@@ -1990,7 +2047,8 @@ function openReconcile() {
       </div>`;
     let html = `<div style="display:grid;gap:9px">`;
     html += row('#06a951', 'Confirmed in the workbook', r.confirmed.length, 'These are safely saved.');
-    if (r.pending.length) html += row('#e8a13a', 'Still saving', r.pending.length, 'Waiting to send — normally clears on its own.');
+    if (r.pending.length) html += row('#e8a13a', 'Still saving', r.pending.length, 'Sent in the last few minutes or waiting to send — normally clears on its own.');
+    if (r.unverified && r.unverified.length) html += row('#8a96a3', 'Couldn\u2019t check', r.unverified.length, 'The workbook read was incomplete. Try again in a minute \u2014 don\u2019t re-send these.');
     if (r.missing.length) html += row('#d8443a', 'Not in the workbook', r.missing.length, 'These need to be re-sent.');
     html += `</div>`;
     if (r.missing.length) {
@@ -2043,10 +2101,24 @@ function openReconcile() {
 function closeReconcile() { document.getElementById('reconcileModal').classList.remove('open'); }
 
 async function resendMissing() {
-  const r = reconcileWrites();
-  if (!r || !r.missing.length) return;
   const btn = document.getElementById('rcResendBtn');
-  btn.disabled = true; btn.textContent = 'Re-sending…';
+  if (btn.disabled) return;
+  btn.disabled = true; btn.textContent = 'Checking\u2026';
+  // Re-check against a fresh read immediately before writing: anything that has
+  // landed since the list was drawn must not be added a second time.
+  let r = null;
+  try { r = reconcileWrites(await freshServerSets()); } catch (e) { console.error(e); }
+  if (!r || !r.missing.length) {
+    btn.disabled = false; btn.textContent = 'Re-send missing';
+    toast(r ? 'Nothing missing \u2014 already in the workbook' : 'Couldn\u2019t read the workbook \u2014 nothing re-sent');
+    openReconcile();
+    return;
+  }
+  btn.textContent = 'Re-sending\u2026';
+  // Restart each entry's grace window so the next check shows it as "still
+  // saving" while Excel catches up, rather than inviting another re-send.
+  const resentKeys = new Set(r.missing.map(e => e.key));
+  setWriteLog(getWriteLog().map(e => resentKeys.has(e.key) ? { ...e, ts: Date.now() } : e));
   // Put them back in the local touch list and the retry queue, then flush.
   const touches = getTouches();
   const have = new Set(touches.map(t => t.contactId + '|' + t.touchId));
@@ -2629,7 +2701,7 @@ async function _readTouchesFromSharePoint() {
       const _rc = reconcileWrites();
       if (_rc && _rc.missing.length && !_missingAlerted) {
         _missingAlerted = true;
-        openReconcile();
+        openReconcile({ auto: true });   // v135: opens only if a fresh read confirms it
       }
     } catch(e) { console.error('reconcile check failed:', e); }
     if (dataChanged('touches', getTouches())) {
