@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v133 · edit contact layout fix)</title>
+<title>Tacoma Energy — Sales CRM (v134 · clearing a follow-up sticks)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -938,7 +938,7 @@
         <div id="tmResultHint" style="font-size:11px;color:var(--muted);margin-top:4px;line-height:1.35"></div></div>
         <div><label class="fld">Date</label><input type="date" id="tmDate" /></div>
       </div>
-      <div><label class="fld">Next Follow-Up Date <span style="font-weight:400;color:var(--muted)">(auto-set: 6 weeks, or 1 year if Not interested — change or clear as needed)</span></label><input type="date" id="tmFollowup" /></div>
+      <div><label class="fld">Next Follow-Up Date <span style="font-weight:400;color:var(--muted)">(auto-set: 6 weeks, or 1 year if Not interested — change it, or clear it for no follow-up)</span></label><input type="date" id="tmFollowup" oninput="window.__fuTouched=true" onchange="window.__fuTouched=true" /></div>
       <div><label class="fld">Notes</label><textarea id="tmNotes" placeholder="Response, follow-up details, pricing questions, etc."></textarea>
         <div id="tmNoteChips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:7px"></div>
       </div>
@@ -5006,6 +5006,7 @@ function openTouchModal(editKey) {
   { var _h=document.getElementById('tmHot'); if(_h) _h.checked=false; }
   document.getElementById('tmContactSearch').value = '';
   document.getElementById('tmContactResults').innerHTML = '';
+  window.__fuTouched = false;   // v134: has the rep set or cleared the follow-up date in this box?
   const t = editKey ? getTouches().find(x => x.contactId + '|' + x.touchId === editKey) : null;
   if (t) {
     state.selectedContact = t.contactId;
@@ -5055,6 +5056,11 @@ function updateResultHint() {
 }
 function onResultChange() {
   updateResultHint();
+  // v134 (Arick 2026-12-02: clearing the date "just keeps pushing the follow up
+  // date back"): changing the Result used to overwrite the date every time —
+  // including one the rep had just cleared or typed, and the date on a touch
+  // being edited. Auto-set only on a new touch whose date nobody has touched.
+  if (window.__fuTouched || editingTouchKey) return;
   document.getElementById('tmFollowup').value = followUpDefault(document.getElementById('tmResult').value);
 }
 
@@ -5234,6 +5240,13 @@ async function saveTouch() {
     const contacts = getContacts();
     const c = contacts.find(x => x.contactId === cid);
     if (c && c.fuAdjust) { delete c.fuAdjust; saveContacts(contacts); }
+  }
+  // v134: the rep cleared the date on purpose = no follow-up for this contact.
+  // A contact's follow-up is the latest date on ANY of its touches, so leaving
+  // this touch blank just let an older touch's date keep showing. Clear those too
+  // (same path as the Dismiss button).
+  else if (window.__fuTouched && rawNextFollowUp(cid)) {
+    try { applyFollowUpChange(cid, '', 'Cleared'); } catch (e) { console.error('clear follow-up failed', e); }
   }
 
   // Lightweight pipeline: a high-intent outcome auto-promotes the contact to Hot.
