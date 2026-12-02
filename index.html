@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v136 · Arick off the sales report)</title>
+<title>Tacoma Energy — Sales CRM (v137 · who added each contact)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -1094,6 +1094,15 @@ const NOT_A_HANDOFF_REP = [AGENT_REP, 'Unassigned', 'Arick'];
 // left out of the weekly report entirely (no rep page, not in team totals).
 // Arick 2026-12-02: "take arick off the sales report... I was just making a note".
 const NOT_ON_REPORT = ['Arick'];
+// v137: who added a contact (tblContacts "Added By"). Reps get their own name;
+// Arick, Claude, Edith and the agents all record as 'Arick' (Arick 2026-12-02:
+// "any of the crm / edith / claude adds just put as arick").
+function addedByName(explicit) {
+  const n = String(explicit || currentUserName() || '').trim();
+  if (n && REPS.indexOf(n) >= 0 && n !== 'Unassigned') return n;
+  if (!n || n === 'Arick' || n === AGENT_REP || /claude|edith|agent|sweep|intake/i.test(n)) return 'Arick';
+  return n;
+}
 // High-intent touch outcomes that auto-promote a contact to Hot (the lightweight
 // pipeline). Reps just pick the result; logging one of these flags the lead.
 const HOT_RESULTS = ['Pricing sent'];
@@ -2524,6 +2533,7 @@ async function _readContactsFromSharePoint() {
         verifiedBy:      r['Verified By']  || '',
         emailSource:     r['Email Source'] || '',
         emailSourceDate: normDate(r['Email Source Date']),
+        addedBy:         r['Added By'] || '',
         hot:        isHot
       };
     });
@@ -3140,6 +3150,18 @@ function _agentPage(everything, pageNo){
 }
 // v132: one line on page 1 — share of active contacts checked on LinkedIn in the
 // last 90 days, overall and for the markets with the most verified contacts.
+// v137: "New contacts added" split by who added them, 7d / 30d / YTD. Contacts
+// added before the Added By column existed show as "not recorded".
+function _addedByLine(contacts, wins){
+  var m={};
+  contacts.forEach(function(c){ var d=c.dateAdded||''; if(!d || d<wins[2]) return;
+    var k=c.addedBy||'not recorded'; var b=m[k]=m[k]||[0,0,0];
+    wins.forEach(function(cut,i){ if(d>=cut) b[i]++; }); });
+  var keys=Object.keys(m).sort(function(a,b){ if(a==='not recorded') return 1; if(b==='not recorded') return -1; return m[b][2]-m[a][2] || m[b][0]-m[a][0] || a.localeCompare(b); });
+  if(!keys.length) return '';
+  var parts=keys.map(function(k){ var b=m[k]; return (k==='not recorded'?'<i>not recorded</i>':esc(k))+' <b style="color:#12263a">'+b[0]+' / '+b[1]+' / '+b[2]+'</b>'; });
+  return `<div data-added-by-line style='display:flex;font-size:11px;color:#687d92;margin:-2px 0 6px'><span style='background:#eef4fa;border-left:3px solid #06a951;padding:5px 11px;border-radius:0 5px 5px 0;line-height:1.45'>Contacts added by (7d / 30d / YTD): ${parts.join(' \u00b7 ')}</span></div>`;
+}
 function _verifiedLine(active){
   var tot=active.length, ok=0, m={};
   active.forEach(function(c){ var k=[c.city,c.state].filter(Boolean).join(', '); if(!k) k='(no city)'; var b=m[k]=m[k]||{n:0,ok:0}; b.n++; if(verifiedInfo(c).level==='ok'){ b.ok++; ok++; } });
@@ -3200,6 +3222,7 @@ function buildReportHTML(){
   html+=statBlock(all, ['New contacts added', contacts.filter(function(x){return (x.dateAdded||'')>=cutoffFor(7);}).length,
                                               contacts.filter(function(x){return (x.dateAdded||'')>=cutoffFor(30);}).length,
                                               contacts.filter(function(x){return (x.dateAdded||'')>=cutoffFor('ytd');}).length]);
+  html+=_addedByLine(contacts, wins);   // v137
   // Pace panel removed: it repeated reach-outs and the workday rate that are now
   // rows in the table above, and the 8-week chart below shows the week-over-week
   // direction better than a "+22 vs last week" badge did. Hot leads gets the
@@ -3248,7 +3271,7 @@ function buildReportHTML(){
           <div style='font-size:11px;font-weight:700;color:#0c2d47;margin-bottom:1px'>Pricing sent <span style='color:#8a99a9;font-weight:400'>(last 30 days)</span></div>${_detailList(rep,'price')}
           <div style='font-size:11px;font-weight:700;color:#0c2d47;margin:7px 0 1px'>Meetings <span style='color:#8a99a9;font-weight:400'>(last 30 days)</span></div>${_detailList(rep,'meet')}
         </div>
-        ${statBlock(rt)}
+        ${statBlock(rt, ['Contacts added'].concat(wins.map(function(cut){ return contacts.filter(function(x){ return x.addedBy===rep && (x.dateAdded||'')>=cut; }).length; })))}
         ${(function(){ var wg=_weekGroups(rt, _totals);
           return `<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:6px 0 1px'>Reach-outs this week <span data-week-count style='color:#8a99a9;font-weight:400'>— ${wg.touches} touch${wg.touches===1?'':'es'} to ${wg.people.length} ${wg.people.length===1?'person':'people'}</span></div>` +
             _weekList(wg, _weekListCap(rep)); })()}
@@ -5988,7 +6011,8 @@ async function saveContact(opts) {
     // seconds ago may not be readable yet — this marks the contact as
     // recently-created so the refresh keeps it instead of wiping it.
     const entry = { contactId:newId, active:true, hot:false, dateAdded: todayISO(), _localAt: Date.now(),
-                    verifiedOn:'', verifiedBy:'', emailSource:'', emailSourceDate:'', ...payload,
+                    verifiedOn:'', verifiedBy:'', emailSource:'', emailSourceDate:'',
+                    addedBy: addedByName(opts && opts.addedBy), ...payload,
                     ...verifyFieldsForSave({}, payload.email, opts) };
     contacts.push(entry);
     saveContacts(contacts);
