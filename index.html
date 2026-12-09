@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v139 · rep pages list builders by city)</title>
+<title>Tacoma Energy — Sales CRM (v140 · easier-to-scan builder lists and contacts added)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -1097,6 +1097,10 @@ const NOT_ON_REPORT = ['Arick'];
 // v137: who added a contact (tblContacts "Added By"). Reps get their own name;
 // Arick, Claude, Edith and the agents all record as 'Arick' (Arick 2026-12-02:
 // "any of the crm / edith / claude adds just put as arick").
+// v140: a contact added from a tab still on a pre-v137 version has no Added By.
+// The ID's device suffix still says whose computer created it (backfill 12/2).
+const DEVICE_ADDED_BY = { SPW: 'Arick', '6UU': 'A. Palumbo', WP2: 'N. Reynolds', SK8: 'C. Gaston' };
+function addedByFromId(id) { const m = String(id || '').match(/-([A-Z0-9]+)$/); return (m && DEVICE_ADDED_BY[m[1]]) || ''; }
 function addedByName(explicit) {
   const n = String(explicit || currentUserName() || '').trim();
   if (n && REPS.indexOf(n) >= 0 && n !== 'Unassigned') return n;
@@ -2533,7 +2537,7 @@ async function _readContactsFromSharePoint() {
         verifiedBy:      r['Verified By']  || '',
         emailSource:     r['Email Source'] || '',
         emailSourceDate: normDate(r['Email Source Date']),
-        addedBy:         r['Added By'] || '',
+        addedBy:         r['Added By'] || addedByFromId(r['Contact ID']),
         hot:        isHot
       };
     });
@@ -3091,20 +3095,32 @@ function _sectionHead(num, title, sub, accent){
 // grouped under a header per city, each with the number of reach-outs to people
 // there. Used on every rep page (replaces the per-contact list) and the agent page.
 function _buildersByCity(touches, col, title, unit, attr){
+  // v140 (Arick 2026-12-09: "make this look better and easier to scan/read"):
+  // each city is a band (name, builders, total), builders below in a 3-column
+  // grid with the count right-aligned so the eye runs straight down the numbers.
   var byId=contactIndex(), m={};
   touches.forEach(function(t){ var c=byId.get(t.contactId); if(!c) return;
-    var co=/^[\s\-\u2013\u2014.]*$/.test(c.company||'') ? 'No company listed' : c.company;
+    var co=/^[\s\-–—.]*$/.test(c.company||'') ? 'No company listed' : c.company;
     var k=co+'|'+(c.city||'')+'|'+(c.state||'');
     if(!m[k]) m[k]={company:co, loc:[c.city,c.state].filter(Boolean).join(', ')||'Other', n:0};
     m[k].n++; });
   var byLoc={}; Object.keys(m).forEach(function(k){ var d=m[k]; (byLoc[d.loc]=byLoc[d.loc]||[]).push(d); });
-  var locs=Object.keys(byLoc).sort(function(x,y){ return byLoc[y].length-byLoc[x].length || x.localeCompare(y); });
-  var head=`<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:7px 0 2px'>${esc(title)} <span style='color:#8a99a9;font-weight:400'>\u2014 number = ${esc(unit)} to people there</span></div>`;
-  if(!locs.length) return `<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:7px 0 2px'>${esc(title)}</div><div style='font-size:11.5px;color:#8a99a9;padding-left:10px'>None this week</div>`;
+  var tot=function(l){ return byLoc[l].reduce(function(a,d){ return a+d.n; },0); };
+  var locs=Object.keys(byLoc).sort(function(x,y){ return byLoc[y].length-byLoc[x].length || tot(y)-tot(x) || x.localeCompare(y); });
+  var head=`<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:8px 0 3px'>${esc(title)} <span style='color:#8a99a9;font-weight:400'>— number = ${esc(unit)} to people there</span></div>`;
+  if(!locs.length) return `<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:8px 0 3px'>${esc(title)}</div><div style='font-size:11.5px;color:#8a99a9;padding-left:2px'>None this week</div>`;
+  var COLS=3;
   return head + locs.map(function(l){
-    var bs=byLoc[l].slice().sort(function(x,y){ return y.n-x.n || x.company.localeCompare(y.company); });
-    return `<div ${attr} style='margin:0 0 4px'><div style='font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:${col}'>${esc(l)} <span style='color:#8a99a9;font-weight:400;text-transform:none;letter-spacing:0'>\u00b7 ${bs.length} builder${bs.length===1?'':'s'}</span></div>` +
-      `<div style='font-size:11.5px;line-height:1.65;color:#2c3e50;padding-left:10px'>${bs.map(function(b){ return `<span style='white-space:nowrap'>`+esc(b.company)+` <span style='display:inline-block;min-width:14px;padding:0 4px;border-radius:7px;background:#e6eef6;color:#0c2d47;font-size:10px;font-weight:700;text-align:center;line-height:14px'>${b.n}</span></span>`; }).join(' &nbsp; ')}</div></div>`;
+    var bs=byLoc[l].slice().sort(function(x,y){ return y.n-x.n || x.company.localeCompare(y.company); }), n=tot(l);
+    var rows=[]; for(var r=0;r<bs.length;r+=COLS) rows.push(bs.slice(r,r+COLS));
+    var grid=rows.map(function(row){ var cells=row.map(function(b){
+        return `<td style='width:33.3%;padding:2px 10px 2px 8px;border-bottom:1px solid #eef3f8;font-size:11.5px;color:#2c3e50'><table width='100%' style='border-collapse:collapse'><tr><td style='padding:0'>${esc(b.company)}</td><td align='right' style='padding:0 0 0 6px;font-weight:800;color:${b.n>1?'#0c2d47':'#8a99a9'};white-space:nowrap'>${b.n}</td></tr></table></td>`; });
+      while(cells.length<COLS) cells.push(`<td style='width:33.3%;border-bottom:1px solid #eef3f8'></td>`);
+      return '<tr>'+cells.join('')+'</tr>'; }).join('');
+    return `<table ${attr} width='100%' style='border-collapse:collapse;margin:0 0 6px;border:1px solid #e3ebf3;border-radius:6px;overflow:hidden'>`+
+      `<tr><td colspan='${COLS}' style='background:#f3f7fb;border-left:3px solid ${col};padding:3px 8px'><table width='100%' style='border-collapse:collapse'><tr>`+
+      `<td style='padding:0;font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:${col}'>${esc(l)}</td>`+
+      `<td align='right' style='padding:0;font-size:10px;color:#687d92'>${bs.length} builder${bs.length===1?'':'s'} · ${n} ${esc(unit)}</td></tr></table></td></tr>${grid}</table>`;
   }).join('');
 }
 function _agentStats(everything, cutoff, replyMap){
@@ -3168,14 +3184,25 @@ function _agentPage(everything, pageNo){
 // v137: "New contacts added" split by who added them, 7d / 30d / YTD. Contacts
 // added before the Added By column existed show as "not recorded".
 function _addedByLine(contacts, wins){
+  // v140 (Arick 2026-12-09: "make this look better and easier to scan"): one row
+  // of small cards, sales reps first, then Arick. Page 1 has ~30px to spare, so
+  // this has to stay about as tall as the old one-line strip.
   var m={};
   contacts.forEach(function(c){ var d=c.dateAdded||''; if(!d || d<wins[2]) return;
-    var k=c.addedBy||'not recorded'; var b=m[k]=m[k]||[0,0,0];
+    var k=c.addedBy||'Not recorded'; var b=m[k]=m[k]||[0,0,0];
     wins.forEach(function(cut,i){ if(d>=cut) b[i]++; }); });
-  var keys=Object.keys(m).sort(function(a,b){ if(a==='not recorded') return 1; if(b==='not recorded') return -1; return m[b][2]-m[a][2] || m[b][0]-m[a][0] || a.localeCompare(b); });
+  var keys=Object.keys(m).sort(function(a,b){
+    var ra=(a==='Arick'||a==='Not recorded')?1:0, rb=(b==='Arick'||b==='Not recorded')?1:0;
+    return ra-rb || m[b][2]-m[a][2] || a.localeCompare(b); });
   if(!keys.length) return '';
-  var parts=keys.map(function(k){ var b=m[k]; return (k==='not recorded'?'<i>not recorded</i>':esc(k))+' <b style="color:#12263a">'+b[0]+' / '+b[1]+' / '+b[2]+'</b>'; });
-  return `<div data-added-by-line style='display:flex;font-size:11px;color:#687d92;margin:-2px 0 6px'><span style='background:#eef4fa;border-left:3px solid #06a951;padding:5px 11px;border-radius:0 5px 5px 0;line-height:1.45'>Contacts added by (7d / 30d / YTD): ${parts.join(' \u00b7 ')}</span></div>`;
+  var lab='font-size:8.5px;color:#8a99a9;text-transform:uppercase;letter-spacing:.4px';
+  var cards=keys.map(function(k){ var b=m[k], rep=(k!=='Arick'&&k!=='Not recorded');
+    var num=function(v,i){ return `<td align='center' style='padding:0 5px'><div style='font-size:14px;font-weight:800;line-height:15px;color:${v?(rep?'#0c2d47':'#5b6f82'):'#c2ccd6'}'>${v}</div><div style='${lab}'>${['7d','30d','YTD'][i]}</div></td>`; };
+    return `<td valign='top' style='padding:0 3px'><div style='background:#fff;border:1px solid #dbe6f0;border-top:3px solid ${rep?(REP_COLOR[k]||'#1395d3'):'#b8c4d0'};border-radius:6px;padding:3px 4px 2px'>`+
+      `<div style='font-size:10.5px;font-weight:700;color:#12263a;text-align:center;white-space:nowrap'>${esc(k)}</div>`+
+      `<table align='center' style='border-collapse:collapse'><tr>${b.map(num).join('')}</tr></table></div></td>`; }).join('');
+  return `<table data-added-by-line width='100%' style='border-collapse:collapse;margin:0 0 6px'><tr>`+
+    `<td valign='middle' style='width:78px;padding-right:4px;font-size:10px;font-weight:700;color:#0c2d47;text-transform:uppercase;letter-spacing:.4px;line-height:1.25'>Contacts added by</td>${cards}</tr></table>`;
 }
 function _verifiedLine(active){
   var tot=active.length, ok=0, m={};
