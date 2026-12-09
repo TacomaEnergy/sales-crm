@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v142 · builder counts: this week / team all-time, NEW firsts)</title>
+<title>Tacoma Energy — Sales CRM (v143 · contacts added YTD by person)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -3193,25 +3193,23 @@ function _agentPage(everything, pageNo){
 // v137: "New contacts added" split by who added them, 7d / 30d / YTD. Contacts
 // added before the Added By column existed show as "not recorded".
 function _addedByLine(contacts, wins){
-  // v140 (Arick 2026-12-09: "make this look better and easier to scan"): one row
-  // of small cards, sales reps first, then Arick. Page 1 has ~30px to spare, so
-  // this has to stay about as tall as the old one-line strip.
+  // v143 (Arick 2026-12-09: "just have this as a contacts added row for YTD by each
+  // person… don't need the breakdown"): one slim line, YTD only. The 7d / 30d team
+  // totals are already in the "New contacts added" row of the table above.
+  // Sales reps first, then Arick.
   var m={};
   contacts.forEach(function(c){ var d=c.dateAdded||''; if(!d || d<wins[2]) return;
-    var k=c.addedBy||'Not recorded'; var b=m[k]=m[k]||[0,0,0];
-    wins.forEach(function(cut,i){ if(d>=cut) b[i]++; }); });
+    var k=c.addedBy||'Not recorded'; m[k]=(m[k]||0)+1; });
   var keys=Object.keys(m).sort(function(a,b){
     var ra=(a==='Arick'||a==='Not recorded')?1:0, rb=(b==='Arick'||b==='Not recorded')?1:0;
-    return ra-rb || m[b][2]-m[a][2] || a.localeCompare(b); });
+    return ra-rb || m[b]-m[a] || a.localeCompare(b); });
   if(!keys.length) return '';
-  var lab='font-size:8.5px;color:#8a99a9;text-transform:uppercase;letter-spacing:.4px';
-  var cards=keys.map(function(k){ var b=m[k], rep=(k!=='Arick'&&k!=='Not recorded');
-    var num=function(v,i){ return `<td align='center' style='padding:0 5px'><div style='font-size:14px;font-weight:800;line-height:15px;color:${v?(rep?'#0c2d47':'#5b6f82'):'#c2ccd6'}'>${v}</div><div style='${lab}'>${['7d','30d','YTD'][i]}</div></td>`; };
-    return `<td valign='top' style='padding:0 3px'><div style='background:#fff;border:1px solid #dbe6f0;border-top:3px solid ${rep?(REP_COLOR[k]||'#1395d3'):'#b8c4d0'};border-radius:6px;padding:3px 4px 2px'>`+
-      `<div style='font-size:10.5px;font-weight:700;color:#12263a;text-align:center;white-space:nowrap'>${esc(k)}</div>`+
-      `<table align='center' style='border-collapse:collapse'><tr>${b.map(num).join('')}</tr></table></div></td>`; }).join('');
-  return `<table data-added-by-line width='100%' style='border-collapse:collapse;margin:0 0 6px'><tr>`+
-    `<td valign='middle' style='width:78px;padding-right:4px;font-size:10px;font-weight:700;color:#0c2d47;text-transform:uppercase;letter-spacing:.4px;line-height:1.25'>Contacts added by</td>${cards}</tr></table>`;
+  var cells=keys.map(function(k){ var rep=(k!=='Arick'&&k!=='Not recorded');
+    return `<td style='padding:4px 10px;border-left:1px solid #dbe6f0;white-space:nowrap;font-size:12px;color:#3d5268'>`+
+      (rep?`<span style='display:inline-block;width:7px;height:7px;border-radius:50%;background:${REP_COLOR[k]||'#1395d3'};margin-right:5px;vertical-align:1px'></span>`:'')+
+      `${esc(k)} <b style='font-size:14px;color:#0c2d47;margin-left:3px'>${m[k]}</b></td>`; }).join('');
+  return `<table data-added-by-line style='border-collapse:collapse;margin:0 0 6px;background:#fff;border:1px solid #dbe6f0;border-radius:7px'><tr>`+
+    `<td style='padding:4px 10px;font-size:10px;font-weight:700;color:#0c2d47;text-transform:uppercase;letter-spacing:.4px;white-space:nowrap'>Contacts added YTD</td>${cells}</tr></table>`;
 }
 function _verifiedLine(active){
   var tot=active.length, ok=0, m={};
