@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v141 · bigger city totals on the report)</title>
+<title>Tacoma Energy — Sales CRM (v142 · builder counts: this week / team all-time, NEW firsts)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -3094,7 +3094,12 @@ function _sectionHead(num, title, sub, accent){
 // to be a bit more cleaner, easier to read"). This week's builder divisions
 // grouped under a header per city, each with the number of reach-outs to people
 // there. Used on every rep page (replaces the per-contact list) and the agent page.
-function _buildersByCity(touches, col, title, unit, attr){
+function _buildersByCity(touches, col, title, unit, attr, allTouches){
+  // v142 (Arick 2026-12-09: "include the total as well … so there's more
+  // perspective … wow, that's the first time we hit that division"): next to this
+  // week's count, the WHOLE TEAM's all-time total to that builder division (every
+  // rep plus the agent), shown as "1 / 7". If everything ever logged to that
+  // division happened this week, it's a first: shown as a green NEW tag instead.
   // v140 (Arick 2026-12-09: "make this look better and easier to scan/read"):
   // each city is a band (name, builders, total), builders below in a 3-column
   // grid with the count right-aligned so the eye runs straight down the numbers.
@@ -3104,17 +3109,21 @@ function _buildersByCity(touches, col, title, unit, attr){
     var k=co+'|'+(c.city||'')+'|'+(c.state||'');
     if(!m[k]) m[k]={company:co, loc:[c.city,c.state].filter(Boolean).join(', ')||'Other', n:0};
     m[k].n++; });
+  var all={}, prior={}, wkCut=cutoffFor(7); (allTouches||[]).forEach(function(t){ var c=byId.get(t.contactId); if(!c) return;
+    var co=/^[\s\-\u2013\u2014.]*$/.test(c.company||'') ? 'No company listed' : c.company;
+    var k=co+'|'+(c.city||'')+'|'+(c.state||''); all[k]=(all[k]||0)+1; if(t.date<wkCut) prior[k]=(prior[k]||0)+1; });
+  Object.keys(m).forEach(function(k){ m[k].total=Math.max(all[k]||0, m[k].n); m[k].isNew=!prior[k]; });
   var byLoc={}; Object.keys(m).forEach(function(k){ var d=m[k]; (byLoc[d.loc]=byLoc[d.loc]||[]).push(d); });
   var tot=function(l){ return byLoc[l].reduce(function(a,d){ return a+d.n; },0); };
   var locs=Object.keys(byLoc).sort(function(x,y){ return byLoc[y].length-byLoc[x].length || tot(y)-tot(x) || x.localeCompare(y); });
-  var head=`<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:8px 0 3px'>${esc(title)} <span style='color:#8a99a9;font-weight:400'>— number = ${esc(unit)} to people there</span></div>`;
+  var head=`<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:8px 0 3px'>${esc(title)} <span style='color:#8a99a9;font-weight:400'>\u2014 ${esc(unit)} this week / all-time total, whole team \u00b7 <span style='background:#06a951;color:#fff;font-size:8.5px;font-weight:800;padding:0 4px;border-radius:6px'>NEW</span> = first time anyone has reached them</span></div>`;
   if(!locs.length) return `<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:8px 0 3px'>${esc(title)}</div><div style='font-size:11.5px;color:#8a99a9;padding-left:2px'>None this week</div>`;
   var COLS=3;
   return head + locs.map(function(l){
     var bs=byLoc[l].slice().sort(function(x,y){ return y.n-x.n || x.company.localeCompare(y.company); }), n=tot(l);
     var rows=[]; for(var r=0;r<bs.length;r+=COLS) rows.push(bs.slice(r,r+COLS));
     var grid=rows.map(function(row){ var cells=row.map(function(b){
-        return `<td style='width:33.3%;padding:2px 10px 2px 8px;border-bottom:1px solid #eef3f8;font-size:11.5px;color:#2c3e50'><table width='100%' style='border-collapse:collapse'><tr><td style='padding:0'>${esc(b.company)}</td><td align='right' style='padding:0 0 0 6px;font-weight:800;color:${b.n>1?'#0c2d47':'#8a99a9'};white-space:nowrap'>${b.n}</td></tr></table></td>`; });
+        return `<td style='width:33.3%;padding:2px 10px 2px 8px;border-bottom:1px solid #eef3f8;font-size:11.5px;color:#2c3e50'><table width='100%' style='border-collapse:collapse'><tr><td style='padding:0'>${esc(b.company)}</td><td align='right' style='padding:0 0 0 6px;white-space:nowrap'><span style='font-weight:800;color:${b.n>1?'#0c2d47':'#5b6f82'}'>${b.n}</span>${b.isNew ? `<span style='display:inline-block;margin-left:4px;background:#06a951;color:#fff;font-size:8.5px;font-weight:800;letter-spacing:.4px;padding:0 4px;border-radius:6px;line-height:13px;vertical-align:1px'>NEW</span>` : `<span style='color:#a3b1bf;font-size:10.5px'> / ${b.total}</span>`}</td></tr></table></td>`; });
       while(cells.length<COLS) cells.push(`<td style='width:33.3%;border-bottom:1px solid #eef3f8'></td>`);
       return '<tr>'+cells.join('')+'</tr>'; }).join('');
     return `<table ${attr} width='100%' style='border-collapse:collapse;margin:0 0 6px;border:1px solid #e3ebf3;border-radius:6px;overflow:hidden'>`+
@@ -3167,7 +3176,7 @@ function _agentPage(everything, pageNo){
             ['Builders hit'].concat(cuts.map(function(cut){ return Object.keys(divs(cut)).length; }))];
   // v131 (Arick 2026-12-01): this week's builders grouped under a header per
   // city instead of one long list. Cities with the most builders first.
-  var list=_buildersByCity(sends.filter(function(t){ return t.date>=cuts[0]; }), col, 'Builders hit this week', 'emails', 'data-agent-loc');   // v139
+  var list=_buildersByCity(sends.filter(function(t){ return t.date>=cuts[0]; }), col, 'Builders hit this week', 'emails', 'data-agent-loc', everything);   // v139
   var badge = rows[0][1]>0 ? `<span style='background:#06a951;color:#fff;font-size:9px;padding:2px 8px;border-radius:9px;font-weight:800;letter-spacing:.4px'>ACTIVE</span>` : `<span style='background:#687d92;color:#fff;font-size:9px;padding:2px 8px;border-radius:9px;font-weight:800;letter-spacing:.4px'>NO SENDS</span>`;
   return _sectionHead(pageNo, 'Outreach Agent (AI)', 'not counted in team totals' + (firstSend ? ' \u00b7 sending since ' + esc(fmtDate(firstSend)) : ''), col) +
     `<div data-agent-block style='margin-top:6px;border:1px solid #dbe6f0;border-radius:9px;overflow:hidden'>
@@ -3314,7 +3323,7 @@ function buildReportHTML(){
           <div style='font-size:11px;font-weight:700;color:#0c2d47;margin:7px 0 1px'>Meetings <span style='color:#8a99a9;font-weight:400'>(last 30 days)</span></div>${_detailList(rep,'meet')}
         </div>
         ${statBlock(rt)}
-        ${_buildersByCity(rt.filter(function(t){ return t.date>=cutoffFor(7); }), col, 'Builders reached this week', 'reach-outs', 'data-rep-loc')}
+        ${_buildersByCity(rt.filter(function(t){ return t.date>=cutoffFor(7); }), col, 'Builders reached this week', 'reach-outs', 'data-rep-loc', everything)}
       </div>
     </div></div>`;
   });
