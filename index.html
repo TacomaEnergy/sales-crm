@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v140 · easier-to-scan builder lists and contacts added)</title>
+<title>Tacoma Energy — Sales CRM (v141 · bigger city totals on the report)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -3118,9 +3118,9 @@ function _buildersByCity(touches, col, title, unit, attr){
       while(cells.length<COLS) cells.push(`<td style='width:33.3%;border-bottom:1px solid #eef3f8'></td>`);
       return '<tr>'+cells.join('')+'</tr>'; }).join('');
     return `<table ${attr} width='100%' style='border-collapse:collapse;margin:0 0 6px;border:1px solid #e3ebf3;border-radius:6px;overflow:hidden'>`+
-      `<tr><td colspan='${COLS}' style='background:#f3f7fb;border-left:3px solid ${col};padding:3px 8px'><table width='100%' style='border-collapse:collapse'><tr>`+
+      `<tr><td colspan='${COLS}' style='background:#f3f7fb;border-left:3px solid ${col};padding:4px 8px'><table width='100%' style='border-collapse:collapse'><tr>`+
       `<td style='padding:0;font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;color:${col}'>${esc(l)}</td>`+
-      `<td align='right' style='padding:0;font-size:10px;color:#687d92'>${bs.length} builder${bs.length===1?'':'s'} · ${n} ${esc(unit)}</td></tr></table></td></tr>${grid}</table>`;
+      `<td align='right' style='padding:0;font-size:12px;color:#3d5268'><b style='color:#0c2d47;font-size:13px'>${bs.length}</b> builder${bs.length===1?'':'s'} &nbsp;\u00b7&nbsp; <b style='color:#0c2d47;font-size:13px'>${n}</b> ${esc(unit)}</td></tr></table></td></tr>${grid}</table>`;
   }).join('');
 }
 function _agentStats(everything, cutoff, replyMap){
