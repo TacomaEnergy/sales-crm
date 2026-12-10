@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v144 · every report page fits one printed page)</title>
+<title>Tacoma Energy — Sales CRM (v145 · market page counts the AI agent too)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -2985,7 +2985,11 @@ function _breakdownTable(keyFn, colLabel, topN){
   var byId=contactIndex();
   var cuts=[cutoffFor(7),cutoffFor(30),cutoffFor('ytd')];
   var agg={};
-  getTouches().forEach(function(t){ if(!isHumanTouch(t)) return; var c=byId.get(t.contactId); if(!c) return; var k=keyFn(c); if(!k||!(''+k).trim()) return; if(!agg[k]) agg[k]=[0,0,0]; for(var i=0;i<3;i++){ if(t.date>=cuts[i]) agg[k][i]++; } });
+  // v145 (Arick 2026-12-10: "that last page… is showing all of our outreaches
+  // making sure we are hitting the markets we are targeting so I would include the
+  // agent in those #s"): every touch counts here, the AI agent's emails included.
+  // Only Arick's own notes are left out, as everywhere on the report.
+  getTouches().forEach(function(t){ if(NOT_ON_REPORT.indexOf(t.rep)>=0) return; var c=byId.get(t.contactId); if(!c) return; var k=keyFn(c); if(!k||!(''+k).trim()) return; if(!agg[k]) agg[k]=[0,0,0]; for(var i=0;i<3;i++){ if(t.date>=cuts[i]) agg[k][i]++; } });
   var rows=Object.keys(agg).map(function(k){return [k,agg[k]];}).sort(function(a,b){return b[1][2]-a[1][2];}).slice(0,topN).map(function(r){return [esc(r[0]), r[1][0], r[1][1], r[1][2]];});
   if(!rows.length) return '';
   return _tbl([colLabel,'7 Days','30 Days','YTD'], rows);
@@ -3373,7 +3377,7 @@ function buildReportHTML(){
   // print), so a forced break BEFORE is safe — it was break-after that hurt.
   html+=`</div>`;
   html+=`<div style='page-break-before:always;page-break-inside:avoid'>`;
-  html+=_sectionHead(String(_repPageNo),'Where We\u2019re Working','coverage by market','#f2622a');
+  html+=_sectionHead(String(_repPageNo),'Where We\u2019re Working','all outreach by market \u00b7 reps + AI agent','#f2622a');
   html+=`<div style='font-size:12px;font-weight:700;margin:8px 0 3px;color:#0c2d47;text-transform:uppercase;letter-spacing:.4px'>By Builder <span style='color:#8a99a9;font-weight:400;text-transform:none;letter-spacing:0'>(top 15)</span></div>`;
   html+=_breakdownTable(function(c){return c.company;}, 'Builder', 15);
   html+=`<table width='100%' style='border-collapse:collapse;margin-top:12px'><tr>
