@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v145 · market page counts the AI agent too)</title>
+<title>Tacoma Energy — Sales CRM (v146 · rep pages: 3 columns, no duplicate cards)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -3100,10 +3100,10 @@ function _sectionHead(num, title, sub, accent){
 // there. Used on every rep page (replaces the per-contact list) and the agent page.
 function _buildersByCity(touches, col, title, unit, attr, allTouches, lvl){
   // v144 (Arick 2026-12-10: "always be 6 pages"): lvl compacts the list so the
-  // page fits — 1: 4 columns, tighter rows; 2: cities with <=3 builders on one
-  // wrapped line; 3: (rep page) KPI cards dropped — they repeat the table's
-  // 7-day column — and pricing/meetings capped at 3; 4+: the smallest (lvl-3)
-  // cities collapse into one "Also reached" line.
+  // page fits — 1: tighter rows; 2: cities with <=3 builders on one wrapped
+  // line; 3: (rep page) pricing/meetings capped at 3; 4+: the smallest (lvl-3)
+  // cities collapse into one "Also reached" line. (v146: always 3 columns; the
+  // rep KPI cards are gone from every rep page — they repeated the table.)
   lvl=lvl||0;
   // v142 (Arick 2026-12-09: "include the total as well … so there's more
   // perspective … wow, that's the first time we hit that division"): next to this
@@ -3128,7 +3128,8 @@ function _buildersByCity(touches, col, title, unit, attr, allTouches, lvl){
   var locs=Object.keys(byLoc).sort(function(x,y){ return byLoc[y].length-byLoc[x].length || tot(y)-tot(x) || x.localeCompare(y); });
   var head=`<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:8px 0 3px'>${esc(title)} <span style='color:#8a99a9;font-weight:400'>\u2014 ${esc(unit)} this week / all-time total, whole team \u00b7 <span style='background:#06a951;color:#fff;font-size:8.5px;font-weight:800;padding:0 4px;border-radius:6px'>NEW</span> = first time anyone has reached them</span></div>`;
   if(!locs.length) return `<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:8px 0 3px'>${esc(title)}</div><div style='font-size:11.5px;color:#8a99a9;padding-left:2px'>None this week</div>`;
-  var COLS=lvl>=1?4:3, PAD=lvl>=1?'1px 8px 1px 6px':'2px 10px 2px 8px', FS=lvl>=1?'11px':'11.5px', W=(100/COLS).toFixed(1)+'%';
+  // v146: always 3 columns — 4 made builder names wrap onto two lines in the PDF.
+  var COLS=3, PAD=lvl>=1?'1px 9px 1px 7px':'2px 10px 2px 8px', FS=lvl>=1?'11px':'11.5px', W=(100/COLS).toFixed(1)+'%';
   var nSum=Math.min(Math.max(0,lvl-3), Math.max(0,locs.length-1));
   var tail=nSum?locs.slice(locs.length-nSum):[]; if(nSum) locs=locs.slice(0,locs.length-nSum);
   var cnt=function(b){ return `<span style='font-weight:800;color:${b.n>1?'#0c2d47':'#5b6f82'}'>${b.n}</span>`+(b.isNew ? `<span style='display:inline-block;margin-left:4px;background:#06a951;color:#fff;font-size:8.5px;font-weight:800;letter-spacing:.4px;padding:0 4px;border-radius:6px;line-height:13px;vertical-align:1px'>NEW</span>` : `<span style='color:#a3b1bf;font-size:10.5px'> / ${b.total}</span>`); };
@@ -3351,11 +3352,13 @@ function buildReportHTML(){
         </tr></table>
       </td></tr></table>
       <div style='padding:6px 14px 6px'>
-        ${lvl>=3?'':_kpiCards(rt, {accent:col, stats:statsFor(rt)})}
-        <div style='margin-top:8px'>
-          <div style='font-size:11px;font-weight:700;color:#0c2d47;margin-bottom:1px'>Pricing sent <span style='color:#8a99a9;font-weight:400'>(last 30 days)</span></div>${_detailList(rep,'price',lvl>=3?3:6)}
-          <div style='font-size:11px;font-weight:700;color:#0c2d47;margin:7px 0 1px'>Meetings <span style='color:#8a99a9;font-weight:400'>(last 30 days)</span></div>${_detailList(rep,'meet',lvl>=3?3:6)}
-        </div>
+        ${(function(){ var c3=lvl>=3?3:6, pr=_detailList(rep,'price',c3), mt=_detailList(rep,'meet',c3), none=/none in last 30 days/;
+          // v146: rep KPI cards removed (they repeated the table's 7-day column); when
+          // there is no pricing and no meeting, one line instead of four.
+          if(none.test(pr) && none.test(mt)) return `<div style='margin-top:6px;font-size:11px;color:#0c2d47'><b>Pricing sent</b> &nbsp;<span style='color:#a9b7c6'>none</span> &nbsp;\u00b7&nbsp; <b>Meetings</b> &nbsp;<span style='color:#a9b7c6'>none</span> &nbsp;<span style='color:#8a99a9'>(last 30 days)</span></div>`;
+          return `<div style='margin-top:6px'>`+
+            `<div style='font-size:11px;font-weight:700;color:#0c2d47;margin-bottom:1px'>Pricing sent <span style='color:#8a99a9;font-weight:400'>(last 30 days)</span></div>`+pr+
+            `<div style='font-size:11px;font-weight:700;color:#0c2d47;margin:7px 0 1px'>Meetings <span style='color:#8a99a9;font-weight:400'>(last 30 days)</span></div>`+mt+`</div>`; })()}
         ${statBlock(rt)}
         ${_buildersByCity(rt.filter(function(t){ return t.date>=cutoffFor(7); }), col, 'Builders reached this week', 'reach-outs', 'data-rep-loc', everything, lvl)}
       </div>
