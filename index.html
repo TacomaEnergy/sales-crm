@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v149 · updates itself, required fields, data health check)</title>
+<title>Tacoma Energy — Sales CRM (v150 · report stays on 6 pages, duplicate warnings restored)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -504,6 +504,11 @@
        weekly report and pushed the team page toward a second sheet. */
     .nav, .login-gate, #view-report .page-head, #overdueBanner, #storageBanner { display:none !important; }
     .view:not(.active) { display:none !important; }
+    /* v150: on-screen padding must not print. It made the report 666px wide on
+       paper while _fitOnePage measured it at 720px, and started page 1 26px
+       lower than every other page, so 9 hot leads spilled onto a 7th page. The
+       paper margin comes from @page above. */
+    .wrap { padding:0 !important; max-width:none !important; }
     body { background:#fff !important; }
     #reportBody, #reportBody * { -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important; }
     #reportBody { max-width:none !important; font-family:Arial,Helvetica,sans-serif; }
@@ -3378,7 +3383,7 @@ function _kpiCards(touches, opts){
         <div style='font-size:10.5px;color:#8a99a9'>${d.outcome ? 'this year' : 'this week'}</div>
       </div></td>`;
   }).join('');
-  return `<table width='100%' style='border-collapse:separate;border-spacing:0;margin:6px -5px 4px;table-layout:fixed'><tr>${cells}</tr></table>`;
+  return `<table width='100%' style='border-collapse:separate;border-spacing:0;margin:6px -4px 4px;table-layout:fixed'><tr>${cells}</tr></table>`;
 }
 function _sectionHead(num, title, sub, accent){
   return `<table width='100%' style='border-collapse:collapse;margin:0 0 4px'><tr>
@@ -3542,14 +3547,15 @@ function _verifiedLine(active){
 }
 // v144 (Arick 2026-12-10: "I'd like it to always be 6 pages"): each rep page and
 // the agent page must fit one printed page (letter, 13mm margins = ~958px of
-// height at the report's 720px width). The page is built, measured off-screen,
-// and rebuilt one compaction level at a time until it fits. Works for the PDF
-// and for "Copy for email", because the HTML itself is what changes.
+// height, 718px of width; .wrap has no padding in print, see @media print). The
+// page is built, measured off-screen at that width, and rebuilt one compaction
+// level at a time until it fits. Works for the PDF and for "Copy for email",
+// because the HTML itself is what changes.
 var PAGE_FIT_PX=945;
 function _measureReportHTML(html){
   if(typeof document==='undefined' || !document.body) return 0;
   var d=document.createElement('div');
-  d.style.cssText='position:absolute;left:-10000px;top:0;width:720px;visibility:hidden';
+  d.style.cssText='position:absolute;left:-10000px;top:0;width:717px;visibility:hidden';
   d.innerHTML=html; document.body.appendChild(d);
   var h=d.getBoundingClientRect().height; d.remove(); return h;
 }
@@ -7061,7 +7067,10 @@ const HEALTH_LABELS = {
   touches:    ['Touches with a problem', 'No matching contact, a duplicate row, or a bad or future date.'],
   system:     ['App and workbook', '']
 };
-function _coKey(n) {
+// Not _coKey: that name belongs to the duplicate warnings in the contact form. A
+// second top-level function called _coKey replaced it in v149, and "Lennar
+// Corporation" stopped matching "Lennar".
+function _healthCoKey(n) {
   return String(n || '').toLowerCase().replace(/&/g, 'and').replace(/\b(homes?|inc|llc|corp|co|company|group|builders?|communities|construction|the|lp|ltd)\b/g, '').replace(/[^a-z0-9]/g, '');
 }
 async function runHealthCheck() {
@@ -7084,7 +7093,7 @@ async function runHealthCheck() {
   const who = c => (c.first + ' ' + c.last).trim() + ' \u00b7 ' + (c.company || 'no builder') + ' \u00b7 ' + (c.city || 'no city');
   // duplicate people
   const groups = new Map(), norm = v => v.toLowerCase().replace(/[^a-z0-9]/g, '');
-  [['same LinkedIn page', c => c.li], ['same email', c => c.email], ['same name and builder', c => norm(c.first + c.last) && norm(c.first + c.last) + '|' + _coKey(c.company)]].forEach(([why, f]) => {
+  [['same LinkedIn page', c => c.li], ['same email', c => c.email], ['same name and builder', c => norm(c.first + c.last) && norm(c.first + c.last) + '|' + _healthCoKey(c.company)]].forEach(([why, f]) => {
     const m = new Map();
     A.forEach(c => { const k = f(c); if (k) { if (!m.has(k)) m.set(k, []); m.get(k).push(c); } });
     m.forEach(g => { if (g.length < 2) return; const key = g.map(c => c.id).sort().join('='); if (!groups.has(key)) groups.set(key, { g, why: [] }); groups.get(key).why.push(why); });
@@ -7093,7 +7102,7 @@ async function runHealthCheck() {
   seen.forEach((n, id) => { if (n > 1) add('dupRows', id, who(byId.get(id)) + ' \u2014 ' + n + ' rows', [id]); });
   // builder spellings
   const co = new Map();
-  A.forEach(c => { const k = _coKey(c.company); if (!k) return; if (!co.has(k)) co.set(k, new Map()); const m = co.get(k); m.set(c.company, (m.get(c.company) || 0) + 1); });
+  A.forEach(c => { const k = _healthCoKey(c.company); if (!k) return; if (!co.has(k)) co.set(k, new Map()); const m = co.get(k); m.set(c.company, (m.get(c.company) || 0) + 1); });
   co.forEach((m, k) => { if (m.size > 1) add('builders', [...m.keys()].sort().join('|'), [...m].sort((a, b) => b[1] - a[1]).map(x => x[0] + ' (' + x[1] + ')').join('  =  ')); });
   A.forEach(c => {
     if (c.email && !EMAIL_OK.test(c.email)) add('badEmail', c.id + c.email, who(c) + ' \u2014 ' + c.email, [c.id]);
