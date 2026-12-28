@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v150 · report stays on 6 pages, duplicate warnings restored)</title>
+<title>Tacoma Energy — Sales CRM (v151 · two tabs can’t lose a contact change, phone and future-date fixes)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -1743,6 +1743,46 @@ function _cwId() { return Math.random().toString(36).slice(2) + Date.now().toStr
 function _cwResolve(ids, ok) {
   for (const id of ids || []) { const l = _cwWaiters.get(id); if (l) { _cwWaiters.delete(id); l.forEach(f => f(ok)); } }
 }
+// v151: the queue is one localStorage value, and what one tab writes reaches the
+// others a few ms late. Two tabs changing it at that moment each put back their
+// own copy, so one change vanished, and since "gone from the queue" was read as
+// "another tab sent it", it was reported as saved. Now:
+//   _cwMine  this tab's own changes, kept in memory until they are settled, so
+//            one that goes missing from the queue is put back;
+//   _cwDone  ids known to be sent (or discarded), here or, by broadcast, in
+//            another tab. Only these count as saved, and they are never sent again.
+const CW_SETTLE_MS = 60;            // time for another tab's last write and broadcast to arrive
+const _cwMine = new Map();          // write id -> { action, payload, ts }
+const _cwDone = new Set();
+const _cwChannel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('crm-contact-writes');
+if (_cwChannel) _cwChannel.onmessage = e => {
+  const { ids, ok } = e.data;
+  for (const id of ids) { _cwDone.add(id); _cwMine.delete(id); }
+  _cwResolve(ids, ok);                             // answer whoever is waiting in this tab now
+  setTimeout(() => { _cwRepairQueue(); updateSyncBadge(); }, CW_SETTLE_MS);
+};
+function _cwSettled(ids, ok) {
+  for (const id of ids) { _cwDone.add(id); _cwMine.delete(id); }
+  if (_cwChannel) _cwChannel.postMessage({ ids, ok });
+}
+const _cwIds = w => w.ids || [w.id];
+function _cwRepairQueue() {
+  const before = getPending();
+  const q = before.filter(w => !(_isContactWrite(w) && w.id && _cwIds(w).every(id => _cwDone.has(id))));
+  const have = new Set(q.filter(_isContactWrite).flatMap(_cwIds));
+  let changed = q.length !== before.length;
+  for (const [id, e] of _cwMine) {
+    if (have.has(id)) continue;
+    const w = { action: e.action, payload: Object.assign({}, e.payload), ts: e.ts, id, ids: [id] };
+    // It may have been sent just before it went missing. An edit can safely go
+    // twice; an add can't, so make it look in the workbook first.
+    if (e.action === 'addContact') w.lastSend = Date.now() - CONTACT_HOLD_MS;
+    const i = q.findIndex(o => _isContactWrite(o) && o.ts > e.ts);      // back in click order
+    if (i < 0) q.push(w); else q.splice(i, 0, w);
+    changed = true;
+  }
+  if (changed) setPending(q);
+}
 // Give entries queued by older versions an id, and fold waiting edits to the same
 // contact into one, newest value winning.
 function _cwNormalize(q) {
@@ -1779,6 +1819,7 @@ function _cwNormalize(q) {
 function contactWrite(action, payload) {
   const id = _cwId();
   const q = getPending();
+  _cwMine.set(id, { action, payload: Object.assign({}, payload), ts: Date.now() });
   q.push({ action, payload: Object.assign({}, payload), ts: Date.now(), id, ids: [id] });
   setPending(_cwNormalize(q).q);
   updateSyncBadge();
@@ -1788,7 +1829,7 @@ function contactWrite(action, payload) {
 }
 function drainContactWrites() {
   if (_cwDrain) { _cwAgain = true; return _cwDrain; }
-  if (!getPending().some(_isContactWrite)) return Promise.resolve();
+  if (!_cwMine.size && !getPending().some(_isContactWrite)) return Promise.resolve();
   const tried = new Set();
   _cwDrain = (async () => {
     for (;;) {
@@ -1808,7 +1849,10 @@ function drainContactWrites() {
 function _cwSchedule() {
   if (_cwTimer) { clearTimeout(_cwTimer); _cwTimer = null; }
   const left = getPending().filter(_isContactWrite);
-  if (!left.length) return;
+  if (!left.length) {
+    if (_cwMine.size) _cwTimer = setTimeout(() => { _cwTimer = null; drainContactWrites(); }, 1000);
+    return;
+  }
   const now = Date.now();
   const wait = Math.min(...left.map(w => Math.max(
     w.lastSend ? w.lastSend + CONTACT_HOLD_MS - now : 0,
@@ -1819,6 +1863,8 @@ function _cwSchedule() {
 // marked `sending` was cut off by a closed or reloaded tab: it may or may not
 // have landed.
 async function _contactPass(tried) {
+  await new Promise(r => setTimeout(r, CW_SETTLE_MS));   // the lock can arrive before the last tab's writes do
+  _cwRepairQueue();
   {
     const q = getPending(); let hit = false;
     for (const w of q) if (_isContactWrite(w) && w.sending) { w.lastSend = w.sending; delete w.sending; hit = true; }
@@ -1846,14 +1892,16 @@ async function _contactPass(tried) {
     const q = getPending(), i = q.findIndex(e => e.id === w.id);
     if (res.ok) {
       if (i >= 0) { q.splice(i, 1); setPending(q); }
+      _cwSettled(_cwIds(w).concat(w.id), true);
       const cid = String(w.payload.contactId), old = _contactLanded.get(cid);
       _contactLanded.set(cid, { fields: Object.assign({}, old && old.fields, w.payload), at: Date.now() });
       if (w.attempts || w.lastSend) toast('\u2713 Synced a waiting contact change');
       fails = 0;
     } else {
       tried.add(w.id); fails++;
-      if (i >= 0) {
-        const e = q[i];
+      if (!_cwDone.has(w.id)) {                 // discarded while it was being sent: leave it out
+        const e = i >= 0 ? q[i] : w;
+        if (i < 0) q.push(e);
         delete e.sending;
         e.attempts = (e.attempts || 0) + 1; e.lastError = Date.now();
         if (res.ambiguous) e.lastSend = res.at; else delete e.lastSend;
@@ -1863,9 +1911,10 @@ async function _contactPass(tried) {
     _cwResolve(w.ids, res.ok);
     updateSyncBadge();
   }
-  // Gone from the queue without us sending it: another tab did.
+  // Gone from the queue without us sending it: saved only if a tab says it sent
+  // it. Otherwise go round again, which waits for that word or puts it back.
   const still = new Set(getPending().filter(_isContactWrite).flatMap(e => e.ids || []));
-  for (const id of [..._cwWaiters.keys()]) if (!still.has(id)) _cwResolve([id], true);
+  for (const id of [..._cwWaiters.keys()]) if (!still.has(id)) { if (_cwDone.has(id)) _cwResolve([id], true); else _cwAgain = true; }
 }
 async function _sendContactWrite(w) {
   const url = POWER_AUTOMATE[w.action];
@@ -2443,6 +2492,7 @@ function discardWrite(idx) {
   if (!confirm('Discard this change?\n\n' + describeWrite(w) + '\n\nIt will NOT be saved to the workbook. Only do this if you know the change is no longer needed \u2014 for example, the row was already deleted directly in Excel.')) return;
   q.splice(idx, 1);
   setPending(q);
+  if (_isContactWrite(w) && w.id) { _cwResolve(_cwIds(w), false); _cwSettled(_cwIds(w).concat(w.id), false); }
   if (w.payload && w.payload.touchId) forgetWrite(w.payload.contactId, w.payload.touchId);
   updateSyncBadge();
   toast('Change discarded');
@@ -3112,7 +3162,7 @@ function _detailList(rep, kind, cap){
     if(!wd.length) return `<div style='color:#a9b7c6;font-size:12px;margin:1px 0 4px 16px'>none in last 30 days</div>`;
     return `<ul style='font-size:11.5px;line-height:1.32;margin:1px 0 3px 14px;padding-left:14px'>${wd.map(function(d){ return `<li style='margin:0 0 1px'>${_winLabel(d)}</li>`; }).join('')}</ul>`;
   }
-  var rows=getTouches().filter(function(t){ return t.rep===rep && t.date>=cut && (kind==='price'?t.result==='Pricing sent':t.method==='In Person'); }).sort(function(a,b){return b.date.localeCompare(a.date);});
+  var rows=getTouches().filter(function(t){ return t.rep===rep && t.date>=cut && _notLater(t) && (kind==='price'?t.result==='Pricing sent':t.method==='In Person'); }).sort(function(a,b){return b.date.localeCompare(a.date);});
   if(!rows.length) return `<div style='color:#a9b7c6;font-size:12px;margin:1px 0 4px 16px'>none in last 30 days</div>`;
   // Capped at 3 and each entry clamped to a single line. With every rep active
   // these lists are what pushes the By Rep section past one page and turns the
@@ -3297,7 +3347,7 @@ function _breakdownTable(keyFn, colLabel, topN){
   // making sure we are hitting the markets we are targeting so I would include the
   // agent in those #s"): every touch counts here, the AI agent's emails included.
   // Only Arick's own notes are left out, as everywhere on the report.
-  getTouches().forEach(function(t){ if(NOT_ON_REPORT.indexOf(t.rep)>=0) return; var c=byId.get(t.contactId); if(!c) return; var k=keyFn(c); if(!k||!(''+k).trim()) return; if(!agg[k]) agg[k]=[0,0,0]; for(var i=0;i<3;i++){ if(t.date>=cuts[i]) agg[k][i]++; } });
+  getTouches().forEach(function(t){ if(NOT_ON_REPORT.indexOf(t.rep)>=0 || !_notLater(t)) return; var c=byId.get(t.contactId); if(!c) return; var k=keyFn(c); if(!k||!(''+k).trim()) return; if(!agg[k]) agg[k]=[0,0,0]; for(var i=0;i<3;i++){ if(t.date>=cuts[i]) agg[k][i]++; } });
   var rows=Object.keys(agg).map(function(k){return [k,agg[k]];}).sort(function(a,b){return b[1][2]-a[1][2];}).slice(0,topN).map(function(r){return [esc(r[0]), r[1][0], r[1][1], r[1][2]];});
   if(!rows.length) return '';
   return _tbl([colLabel,'7 Days','30 Days','YTD'], rows);
@@ -3564,9 +3614,12 @@ function _fitOnePage(build){
   while(lvl<30 && _measureReportHTML(html)>PAGE_FIT_PX){ var nx=build(lvl+1); lvl++; if(nx===html && lvl>4) break; html=nx; }
   return html;
 }
+// The report says "later touches excluded". Until v151 nothing excluded them: a
+// date typed as next year counted in every window until it came round.
+function _notLater(t){ return !((t.date||'')>todayISO()); }
 function buildReportHTML(){
   // v126: team numbers are people only; the agent gets its own page (_agentPage).
-  var everything=getTouches().filter(function(t){ return NOT_ON_REPORT.indexOf(t.rep)<0; });   // v136
+  var everything=getTouches().filter(function(t){ return NOT_ON_REPORT.indexOf(t.rep)<0 && _notLater(t); });   // v136, v151
   var all=everything.filter(isHumanTouch);
   var wins=[cutoffFor(7),cutoffFor(30),cutoffFor('ytd')];
   var contacts=getContacts().filter(function(c){return c.active;});
@@ -5503,6 +5556,7 @@ function openTouchModal(editKey) {
   document.getElementById('tmContactSearch').value = '';
   document.getElementById('tmContactResults').innerHTML = '';
   window.__fuTouched = false;   // v134: has the rep set or cleared the follow-up date in this box?
+  document.getElementById('tmDate').max = todayISO();
   const t = editKey ? getTouches().find(x => x.contactId + '|' + x.touchId === editKey) : null;
   if (t) {
     state.selectedContact = t.contactId;
@@ -5680,6 +5734,10 @@ function answerWinPrompt(yes) {
   saveTouch();
 }
 async function saveTouch() {
+  // A touch is something that happened. The report leaves future dates out, so a
+  // mistyped one has to be caught here or it would just go missing (v151).
+  { const d = document.getElementById('tmDate');
+    if (d.value > todayISO()) { toast('That date is in the future \u2014 check it'); d.focus(); return; } }
   if (!_winPromptShown && WIN_NOTE_RE.test(document.getElementById('tmNotes').value) &&
       document.getElementById('tmResult').value !== WIN_RESULT) {
     _setWinPrompt(true);
@@ -6405,6 +6463,10 @@ async function saveContact(opts) {
     const changed = { lastEdited: payload.lastEdited };
     for (const k of ['first','last','company','title','email','phone','linkedin','city','state'])
       if (payload[k] !== (orig[k] || '')) changed[k] = payload[k];
+    // The form shows every phone reformatted, so an untouched "614-555-1234" looked
+    // edited and went out with each save, over whatever number someone else had
+    // just entered (v151). Only a different number counts as a change.
+    if (payload.phone === formatPhone(orig.phone)) delete changed.phone;
     Object.assign(changed, vf);
     // Everything above was read from the form first: the wait below can outlast it.
     if (!contactFresh(cid)) {
