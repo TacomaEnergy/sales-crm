@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v147 · every hot lead listed, going-cold ones split out)</title>
+<title>Tacoma Energy — Sales CRM (v148 · contact saves land in order, inactive stays inactive)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -1030,7 +1030,7 @@ const POWER_AUTOMATE = {
   readContacts: 'https://defaultc615167624d04d2fb49004a6e772e0.7b.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/e9241447475d4deaa504d8d4bdf89ea5/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=VFLdkxCkdC3_5k9eDSyajDpxtw9y9YzPTDYtGjrOTlA',  // Flow 1 — reads tblContacts (POST, skip from body, 256/page, returns Hot). Verified working.
   addTouch:    'https://defaultc615167624d04d2fb49004a6e772e0.7b.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/29/workflows/9258d1c33e474816a34db5ad78a3c887/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=sUWIV91zxkL8mA8I3xbY7aKvfv-B3_OKFFmUG5oTF3A',   // Flow 2b — appends to tblTouches, but skips a Touch ID already there and returns 200 "duplicate - touch already in workbook, not added again". pushPA judges by status only, so that counts as saved — correct, the touch IS in the workbook.
   addContact:  'https://defaultc615167624d04d2fb49004a6e772e0.7b.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/c9786ec2549d444cb1400deda840418d/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=4EKyJtoxIy2rkKX9Nhf58latShrXHhD364FwqauDx74',   // appends to tblContacts
-  editContact: 'https://defaultc615167624d04d2fb49004a6e772e0.7b.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/c4441cd721c34995aeb6fe5d0cb50fc5/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=pYlDA42Wc6CKKM-YS9Qpetc5k45XQbqCT73cW1C3Z6A',  // Flow 4 — updates tblContacts by contactId (maps all 12 columns; must send full record)
+  editContact: 'https://defaultc615167624d04d2fb49004a6e772e0.7b.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/c4441cd721c34995aeb6fe5d0cb50fc5/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=pYlDA42Wc6CKKM-YS9Qpetc5k45XQbqCT73cW1C3Z6A',  // Flow 4 — updates tblContacts by contactId (send only the changed fields: a missing field is left alone, an empty string blanks it)
   readTouches: 'https://defaultc615167624d04d2fb49004a6e772e0.7b.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/214a673ba2d2405ab64d3dc6cd38d04b/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=STXVdvlW1smv0JiR-FnXNjywxD1add6BlNkW3cJdXGg',    // Flow 5 — reads tblTouches (POST, skip from body, 256/page)
   readUsers:   'https://defaultc615167624d04d2fb49004a6e772e0.7b.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/69c468d04f284d8ca3c935f67abdc467/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=TVJv2cnZfkZHlcvADlt9PUfPgYWY6on7S6BSZyze1Ho',   // Flow 8 — reads tblUsers for the login roster
   editTouch:   'https://defaultc615167624d04d2fb49004a6e772e0.7b.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/11/workflows/f7950dc140cd41a4ae2093c423c94310/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=S-2C9zu7LBOHfQbHoTK9V-aUTjwgv9AJXoIYBKfs-bY',  // Flow 6 — updates a row in tblTouches by Touch ID (probe-verified end-to-end)
@@ -1561,9 +1561,14 @@ function stampContact(cid, opts) {
   }
   if (opts.emailSource) { vf.emailSource = opts.emailSource; vf.emailSourceDate = _isoOrBlank(opts.emailSourceDate) || today; }
   if (!Object.keys(vf).length) return Promise.resolve({ ok: false });
-  Object.assign(c, vf);
-  saveContacts(contacts);
-  return pushPA('editContact', editPayload(c, vf)).then(ok => Object.assign({ ok: ok }, vf));
+  const id = c.contactId;
+  const write = () => {
+    const cs = getContacts(), cur = cs.find(x => x.contactId === id);
+    if (cur) { Object.assign(cur, vf); saveContacts(cs); }
+    return pushPA('editContact', Object.assign({ contactId: id }, vf)).then(ok => Object.assign({ ok: ok }, vf));
+  };
+  if (contactFresh(id)) return write();
+  return ensureContactFresh(id).then(f => f ? write() : { ok: false, reason: STALE_REASON });
 }
 // A bounce logged as "Bad contact info" on an Email touch marks the address.
 function markEmailBounced(cid, date) {
@@ -1573,7 +1578,7 @@ function markEmailBounced(cid, date) {
   const vf = { emailSource: 'bounced', emailSourceDate: _isoOrBlank(date) || todayISO() };
   Object.assign(c, vf);
   saveContacts(contacts);
-  pushPA('editContact', editPayload(c, vf));
+  pushPA('editContact', Object.assign({ contactId: cid }, vf));
 }
 function contactFreshness(c) {
   const d = contactEdited(c);
@@ -1669,6 +1674,7 @@ async function syncWrite(action, payload){
     // put the problem and the fix directly in front of them.
     showSyncTrouble();
   }
+  return ok;
 }
 // ---- Touches edited or added on this device, until the workbook has caught up ----
 // contactId|touchId -> { tok, action, at, landed }. `landed` is when the write
@@ -1694,7 +1700,235 @@ function _touchEditDone(key, tok, ok) {
   if (ok) e.landed = Date.now(); else _touchEdits.delete(key);
 }
 
+// ============================================================
+//  CONTACT WRITES — one at a time, in the order they were made (v148)
+//  12/28/2026: ~20 contact saves went out 0.7s apart. Flow 4 runs overlapped, so
+//  a company save (Active=Yes, full record) finished with or after the
+//  deactivation that followed it and undid it. Two that timed out were re-sent in
+//  the order they FAILED, the older one last. Now:
+//   - a write is stored on the device BEFORE it is sent, so order is click order
+//     and closing or reloading the tab mid-save loses nothing;
+//   - one contact write is in flight at a time, across tabs (Web Lock);
+//   - an edit carries only the fields it changed, so an old company save can't
+//     bring back an old Active value. Flow 4 leaves a missing field alone; an
+//     empty string blanks it;
+//   - a write that timed out may still land later, so the next write to that same
+//     contact waits CONTACT_HOLD_MS from when it was sent.
+// ============================================================
+const CONTACT_HOLD_MS = 90000;      // slowest Flow 4 run seen: 47s
+const CONTACT_MAX_FAILS = 3;        // stop a pass when the server is clearly down
+const STALE_REASON = 'the workbook has not been read yet in this session';
+const _isContactWrite = w => !!w && (w.action === 'editContact' || w.action === 'addContact');
+const _cwWaiters = new Map();       // write id -> resolve functions in this tab
+const _contactLanded = new Map();   // contactId -> { fields, at }: landed, maybe newer than a read in progress
+let _cwDrain = null, _cwAgain = false, _cwTimer = null;
+function _cwId() { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
+function _cwResolve(ids, ok) {
+  for (const id of ids || []) { const l = _cwWaiters.get(id); if (l) { _cwWaiters.delete(id); l.forEach(f => f(ok)); } }
+}
+// Give entries queued by older versions an id, and fold waiting edits to the same
+// contact into one, newest value winning.
+function _cwNormalize(q) {
+  let changed = false;
+  const out = [];
+  for (const w of q) {
+    if (!_isContactWrite(w)) { out.push(w); continue; }
+    if (!w.id) {
+      w.id = _cwId(); w.ids = [w.id]; changed = true;
+      // Queued before v148 = full record. Don't let it undo a later deactivation.
+      if (w.action === 'editContact' && w.payload && w.payload.active === 'Yes') {
+        const c = contactIndex().get(String(w.payload.contactId));
+        if (c && !c.active) delete w.payload.active;
+      }
+    }
+    if (w.action === 'editContact' && !w.sending) {
+      const i = out.findIndex(o => o.action === 'editContact' && !o.sending && String(o.payload.contactId) === String(w.payload.contactId));
+      if (i >= 0) {
+        const o = out[i];
+        out[i] = { action: 'editContact', id: _cwId(), ids: o.ids.concat(w.ids), ts: o.ts,
+                   payload: Object.assign({}, o.payload, w.payload),
+                   lastSend: Math.max(o.lastSend || 0, w.lastSend || 0) || undefined,
+                   attempts: Math.max(o.attempts || 0, w.attempts || 0) || undefined };
+        changed = true;
+        continue;
+      }
+    }
+    out.push(w);
+  }
+  return { q: out, changed };
+}
+// Resolves true once the workbook write returned 200, false if this attempt
+// failed (it stays queued and is retried).
+function contactWrite(action, payload) {
+  const id = _cwId();
+  const q = getPending();
+  q.push({ action, payload: Object.assign({}, payload), ts: Date.now(), id, ids: [id] });
+  setPending(_cwNormalize(q).q);
+  updateSyncBadge();
+  const p = new Promise(res => _cwWaiters.set(id, [res]));
+  drainContactWrites();
+  return p;
+}
+function drainContactWrites() {
+  if (_cwDrain) { _cwAgain = true; return _cwDrain; }
+  if (!getPending().some(_isContactWrite)) return Promise.resolve();
+  const tried = new Set();
+  _cwDrain = (async () => {
+    for (;;) {
+      _cwAgain = false;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request)
+          await navigator.locks.request('crm-contact-writes', () => _contactPass(tried));
+        else await _contactPass(tried);
+      } catch (e) { console.error('contact write pass failed:', e); }
+      if (!_cwAgain) { _cwDrain = null; break; }
+    }
+    updateSyncBadge();
+    _cwSchedule();
+  })();
+  return _cwDrain;
+}
+function _cwSchedule() {
+  if (_cwTimer) { clearTimeout(_cwTimer); _cwTimer = null; }
+  const left = getPending().filter(_isContactWrite);
+  if (!left.length) return;
+  const now = Date.now();
+  const wait = Math.min(...left.map(w => Math.max(
+    w.lastSend ? w.lastSend + CONTACT_HOLD_MS - now : 0,
+    Math.min(120000, 20000 * (w.attempts || 0)), 1000)));
+  _cwTimer = setTimeout(() => { _cwTimer = null; drainContactWrites(); }, wait);
+}
+// Runs under the lock, so nothing else is sending contact writes. An entry still
+// marked `sending` was cut off by a closed or reloaded tab: it may or may not
+// have landed.
+async function _contactPass(tried) {
+  {
+    const q = getPending(); let hit = false;
+    for (const w of q) if (_isContactWrite(w) && w.sending) { w.lastSend = w.sending; delete w.sending; hit = true; }
+    if (hit) setPending(q);
+  }
+  let fails = 0;
+  for (;;) {
+    const n = _cwNormalize(getPending());
+    if (n.changed) setPending(n.q);
+    const blocked = new Set();
+    let w = null;
+    for (const e of n.q) {
+      if (!_isContactWrite(e)) continue;
+      const cid = String(e.payload.contactId);
+      if (blocked.has(cid)) continue;
+      if (tried.has(e.id) || (e.lastSend && Date.now() - e.lastSend < CONTACT_HOLD_MS)) { blocked.add(cid); continue; }
+      w = e; break;
+    }
+    if (!w) break;
+    if (fails >= CONTACT_MAX_FAILS) {
+      getPending().filter(_isContactWrite).forEach(e => _cwResolve(e.ids, false));
+      break;
+    }
+    const res = await _sendContactWrite(w);
+    const q = getPending(), i = q.findIndex(e => e.id === w.id);
+    if (res.ok) {
+      if (i >= 0) { q.splice(i, 1); setPending(q); }
+      const cid = String(w.payload.contactId), old = _contactLanded.get(cid);
+      _contactLanded.set(cid, { fields: Object.assign({}, old && old.fields, w.payload), at: Date.now() });
+      if (w.attempts || w.lastSend) toast('\u2713 Synced a waiting contact change');
+      fails = 0;
+    } else {
+      tried.add(w.id); fails++;
+      if (i >= 0) {
+        const e = q[i];
+        delete e.sending;
+        e.attempts = (e.attempts || 0) + 1; e.lastError = Date.now();
+        if (res.ambiguous) e.lastSend = res.at; else delete e.lastSend;
+        setPending(q);
+      }
+    }
+    _cwResolve(w.ids, res.ok);
+    updateSyncBadge();
+  }
+  // Gone from the queue without us sending it: another tab did.
+  const still = new Set(getPending().filter(_isContactWrite).flatMap(e => e.ids || []));
+  for (const id of [..._cwWaiters.keys()]) if (!still.has(id)) _cwResolve([id], true);
+}
+async function _sendContactWrite(w) {
+  const url = POWER_AUTOMATE[w.action];
+  if (!url) { console.log('[Power Automate stub] ' + w.action + ':', w.payload); return { ok: true }; }
+  // An add that was cut off may already be in the workbook. Sending it again
+  // would write a second row, so look first.
+  if (w.action === 'addContact' && w.lastSend) {
+    const r = await readContactRow(w.payload.contactId);
+    if (r && r.row) return { ok: true };
+    if (!r) return { ok: false, ambiguous: false, at: Date.now() };
+  }
+  const at = Date.now();
+  { const q = getPending(), e = q.find(x => x.id === w.id); if (e) { e.sending = at; setPending(q); } }
+  try {
+    const r = await flowFetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ...w.payload, key: getAppKey() }) }, true);
+    if (r.status === 200) return { ok: true };
+    console.error('contact write failed:', w.action, 'HTTP ' + r.status);
+    return { ok: false, ambiguous: r.status === 504 || r.status === 408, at };   // the run may still finish
+  } catch (e) {
+    console.error('contact write failed:', w.action, e);
+    return { ok: false, ambiguous: !(typeof navigator !== 'undefined' && navigator.onLine === false), at };
+  }
+}
+// A queued or landed payload, as fields of a local contact record.
+function _contactFields(p) {
+  const out = Object.assign({}, p);
+  delete out.contactId; delete out.key;
+  if ('active' in out) out.active = out.active === true || out.active === 'Yes';
+  if ('hot' in out) out.hot = out.hot === true || out.hot === 'Yes';
+  return out;
+}
+
+// ---- Fresh-read gate: no contact is changed from a copy left by an earlier session ----
+const _contactsFresh = { all: false, ids: new Set() };
+function contactFresh(cid) {
+  if (_contactsFresh.all) return true;
+  return cid ? _contactsFresh.ids.has(String(cid)) : _contactsFresh.ids.size > 0;
+}
+async function ensureContactFresh(cid) {
+  for (let i = 0; i < 2 && !contactFresh(cid); i++) {
+    if (!authOK()) return false;
+    await loadContactsFromSharePoint();      // joins the read already running, if any
+  }
+  return contactFresh(cid);
+}
+function _staleMsg() {
+  return authOK() ? 'Not saved \u2014 couldn\u2019t read the workbook. Try again in a minute.'
+                  : 'Not saved \u2014 sign in first so the contact list can refresh.';
+}
+
+// ---- One contact, straight from the workbook ----
+// Returns { row }, { row: null } when a complete read shows it isn't there, or
+// null when it couldn't be read. The local list keeps the table's order and only
+// ever drops rows, so the row sits on the page its local position points to, or
+// just after. FIRST match wins: that's the row Flow 4 updates.
+async function readContactRow(cid) {
+  cid = String(cid);
+  const PAGE = 256, url = POWER_AUTOMATE.readContacts;
+  if (!url) return null;
+  const find = rows => rows.find(r => r && String(r['Contact ID']) === cid);
+  const at = getContacts().findIndex(c => String(c.contactId) === cid);
+  if (at >= 0) {
+    const p = Math.floor(at / PAGE);
+    for (const i of [p, p + 1]) {
+      try {
+        const r = await flowFetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ skip: i * PAGE, key: getAppKey() }) }, true);
+        if (r.status !== 200) return null;
+        const d = await r.json(), hit = find(Array.isArray(d) ? d : (d.value || []));
+        if (hit) return { row: hit };
+      } catch (e) { return null; }
+    }
+  }
+  const { rows, failedPages } = await fetchPages(url, 40, PAGE);
+  const hit = find(rows);
+  if (hit) return { row: hit };
+  return failedPages.length || !rows.length ? null : { row: null };
+}
+
 async function pushPA(action, payload, opts) {
+  if (action === 'editContact' || action === 'addContact') return contactWrite(action, payload);
   if ((action === 'editTouch' || action === 'addTouch') && payload && payload.touchId) {
     const key = payload.contactId + '|' + payload.touchId;
     const tok = _touchEditStart(key, action);
@@ -1785,8 +2019,11 @@ function _releaseFlushLease() {
 }
 
 async function flushPendingWrites() {
+  await Promise.all([_flushTouchWrites(), drainContactWrites()]);
+}
+async function _flushTouchWrites() {
   if (_flushing) return;
-  if (!getPending().length) return;       // cheap early out; re-read under the lock
+  if (!getPending().some(w => !_isContactWrite(w))) return;   // cheap early out; re-read under the lock
   _flushing = true;
   try {
     if (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) {
@@ -1803,7 +2040,7 @@ async function flushPendingWrites() {
 }
 
 async function _flushUnderLock(renewLease) {
-  let q = getPending();
+  let q = getPending().filter(w => !_isContactWrite(w));
   if (!q.length) return;
   // Safety: edit/delete-touch writes queued under v16 may reference legacy
   // duplicate Touch IDs. Flushing those would hit the FIRST matching row in
@@ -1811,7 +2048,7 @@ async function _flushUnderLock(renewLease) {
   const unsafe = q.filter(w => (w.action === 'editTouch' || w.action === 'deleteTouch') && !touchIdUnique(w.payload && w.payload.touchId));
   if (unsafe.length) {
     q = q.filter(w => !unsafe.includes(w));
-    setPending(q);
+    setPending(q.concat(getPending().filter(_isContactWrite)));
     console.warn('Dropped ' + unsafe.length + ' queued touch write(s) with non-unique legacy Touch IDs (unsafe to sync):', unsafe);
   }
   if (!q.length) { updateSyncBadge(); return; }
@@ -2257,14 +2494,16 @@ async function retryFromModal() {
 function updateSyncBadge() {
   const el = document.getElementById('syncStatus');
   if (!el) return;
-  const n = pendingCount();
-  if (n > 0) { el.textContent = '\u26a0 ' + n + ' not saved \u2014 tap to retry'; el.style.color = ''; el.classList.add('unsaved'); el.title = n + ' change(s) are saved on this device but not yet in the workbook. Tap to retry. They are not lost \u2014 just don\u2019t clear your browser data until this clears.'; }
-  else { el.classList.remove('unsaved'); el.textContent = '\u2713 All changes synced'; el.style.color = 'var(--green)'; el.title = 'Everything is saved to the workbook.'; }
+  const _pend = getPending(), n = _pend.length;
+  // A contact write on its first try is just saving, not a problem.
+  if (n > 0 && _pend.every(w => _isContactWrite(w) && !w.attempts)) { el.classList.remove('unsaved'); el.textContent = '\u21bb Saving ' + n + (n > 1 ? ' changes\u2026' : ' change\u2026'); el.style.color = 'var(--muted)'; el.title = 'Being written to the workbook.'; }
+  else if (n > 0) { el.textContent = '\u26a0 ' + n + ' not saved \u2014 tap to retry'; el.style.color = ''; el.classList.add('unsaved'); el.title = n + ' change(s) are saved on this device but not yet in the workbook. Tap to retry. They are not lost \u2014 just don\u2019t clear your browser data until this clears.'; }
+  else showSyncResting();
 }
 
-// Build the FULL sheet-ready record for Flow 4 (Edit Contact). Flow 4's "Update a
-// row" maps all 12 columns, so a partial payload blanks the unmapped columns
-// (name/email/company/etc.) in SharePoint. Every edit must send the whole record.
+// The FULL sheet-ready record, kept in the write ledger. Since v148 it is NOT what
+// an edit sends: edits send only the fields they change (see CONTACT WRITES).
+// Flow 4 leaves a missing field alone; an empty string blanks it.
 // Active/Hot serialize as "Yes"/"" to match how the read parses them back.
 // v132: `extra` carries verifiedOn / verifiedBy / emailSource / emailSourceDate
 // ONLY when this save changes them. Left out, Flow 4 keeps what the workbook
@@ -2293,6 +2532,11 @@ function fmtClock(ts) {
   let h = d.getHours(), m = d.getMinutes(); const ap = h >= 12 ? 'PM' : 'AM';
   h = h % 12 || 12; return h + ':' + String(m).padStart(2,'0') + ' ' + ap;
 }
+function fmtStamp(ts) {
+  const d = new Date(ts), now = new Date();
+  if (d.toDateString() === now.toDateString()) return fmtClock(ts);
+  return d.toLocaleDateString('en-US', Object.assign({ month: 'short', day: 'numeric' }, d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {})) + ', ' + fmtClock(ts);
+}
 // Resting state: pending writes take priority; otherwise show when data was last synced.
 function showSyncResting() {
   const el = document.getElementById('syncStatus');
@@ -2300,8 +2544,15 @@ function showSyncResting() {
   el.classList.remove('unsaved');
   if (pendingCount() > 0) { updateSyncBadge(); return; }
   const ts = +store.get('crm_last_synced') || 0;
-  if (ts) { el.textContent = '✓ Synced ' + fmtClock(ts); el.style.color = 'var(--muted)'; }
-  else { el.textContent = ''; }
+  if (!_contactsFresh.all) {
+    // Nothing read yet in this session: say how old the data on screen is.
+    el.textContent = (ts ? '\u26a0 Last synced ' + fmtStamp(ts) : '\u26a0 Not synced yet') + (authOK() ? '' : ' \u2014 sign in to refresh');
+    el.style.color = 'var(--amber)';
+    el.title = 'This is the copy saved on this device. Contact changes wait until the workbook has been read.';
+    return;
+  }
+  el.textContent = '✓ Synced ' + fmtStamp(ts); el.style.color = 'var(--muted)';
+  el.title = 'Contacts last read from the workbook ' + fmtStamp(ts) + '. Click to refresh.';
 }
 function setSyncStatus(st, count) {
   const el = document.getElementById('syncStatus');
@@ -2314,7 +2565,6 @@ function setSyncStatus(st, count) {
   if (st === 'syncing') {
     el.textContent = '↻ Syncing…'; el.style.color = 'var(--muted)';
   } else if (st === 'ok') {
-    store.set('crm_last_synced', String(Date.now()));
     el.textContent = '✓ ' + (count || 0).toLocaleString() + ' contacts · just synced';
     el.style.color = 'var(--green-deep)';
     setTimeout(showSyncResting, 5000);
@@ -2322,7 +2572,7 @@ function setSyncStatus(st, count) {
     el.innerHTML = '⚠ Partial sync — some rows may be missing <a href="#" onclick="refreshFromServer(true);return false" style="color:var(--blue-2);font-weight:800">Retry</a>';
     el.style.color = 'var(--amber)';
   } else if (st === 'error') {
-    el.textContent = '⚠ Sync failed — showing last-synced data'; el.style.color = 'var(--amber)';
+    el.textContent = '⚠ Sync failed — showing data from ' + (+store.get('crm_last_synced') ? fmtStamp(+store.get('crm_last_synced')) : 'an earlier session'); el.style.color = 'var(--amber)';
   }
 }
 
@@ -2498,9 +2748,11 @@ function _singleFlight(which, fn) {
 function loadContactsFromSharePoint() { return _singleFlight('contacts', _readContactsFromSharePoint); }
 function loadTouchesFromSharePoint()   { return _singleFlight('touches',  _readTouchesFromSharePoint); }
 
+function _isActiveCell(v) { return /^(yes|y|true|1|active)$/i.test(String(v == null ? '' : v).trim()); }
 async function _readContactsFromSharePoint() {
   const url = POWER_AUTOMATE.readContacts;
   if (!url) return;
+  const readStartedAt = Date.now();
   setSyncStatus('syncing');
   const PAGE = 256;
   const MAX_PAGES = 40;  // 25 × 256 = 6,400 — covers current ~5,460 with room to grow
@@ -2530,7 +2782,7 @@ async function _readContactsFromSharePoint() {
         // Case/format tolerant, but blank still means inactive: the app writes an
         // empty Active cell when a contact is retired, so blank must not flip to
         // active or every retired contact would come back.
-        active:     /^(yes|y|true|1|active)$/i.test(String(r['Active'] == null ? '' : r['Active']).trim()),
+        active:     _isActiveCell(r['Active']),
         dateAdded:  normDate(r['Date Added']),
         lastEdited: normDate(r['Last Edited']),
         verifiedOn:      normDate(r['Verified On']),
@@ -2557,6 +2809,16 @@ async function _readContactsFromSharePoint() {
       if (!seenC.has(c.contactId)) seenC.set(c.contactId, c);
     }
     const deduped = [...seenC.values()];
+    // v148: changes still waiting to save, or saved after this read began, win
+    // over what the read brought back. Same rule the touch read follows.
+    for (const [cid, l] of _contactLanded) {
+      if (l.at < readStartedAt) { _contactLanded.delete(cid); continue; }
+      const c = seenC.get(cid); if (c) Object.assign(c, _contactFields(l.fields));
+    }
+    for (const w of getPending()) {
+      if (w.action !== 'editContact' || !w.payload) continue;
+      const c = seenC.get(String(w.payload.contactId)); if (c) Object.assign(c, _contactFields(w.payload));
+    }
     // Keep local contacts the workbook hasn't caught up on yet. Without this, a
     // refresh landing between "contact created" and "row readable in Excel"
     // silently removes the new contact — it vanishes from search until a later
@@ -2589,6 +2851,8 @@ async function _readContactsFromSharePoint() {
       saveContacts(deduped);
     }
     store.set('crm_contacts_source', 'live');
+    if (failedPages.length) seenC.forEach((_, id) => _contactsFresh.ids.add(id));
+    else { _contactsFresh.all = true; store.set('crm_last_synced', String(Date.now())); }
     if (failedPages.length) setSyncStatus('partial', deduped.length); else setSyncStatus('ok', deduped.length);
     populateRepDropdowns();
     refreshHotCount();
@@ -3547,6 +3811,7 @@ function toggleHot(cid) {
   const contacts = getContacts();
   const c = contacts.find(x => x.contactId === cid);
   if (!c) return;
+  if (!contactFresh(cid)) { toast('Still reading the workbook \u2014 try again in a few seconds'); ensureContactFresh(cid); return; }
   c.hot = !c.hot;
   c.hotSince = c.hot ? todayISO() : '';
   saveContacts(contacts);
@@ -3555,7 +3820,7 @@ function toggleHot(cid) {
   if (state.view==='contacts') { renderContacts(); if (state.selectedContact) renderContactDetail(state.selectedContact); }
   if (state.view==='hotleads') renderHotLeads();
   if (state.view==='dashboard') renderDashboard();
-  pushPA('editContact', editPayload(c));   // full record — Flow 4 maps all 12 columns, partial would blank the rest
+  pushPA('editContact', { contactId: cid, hot: c.hot ? 'Yes' : '' });
 }
 
 function followUpTouch(cid) {
@@ -5471,7 +5736,7 @@ async function saveTouch() {
       c.hotSince = entry.date || todayISO();
       saveContacts(contacts);
       refreshHotCount();
-      pushPA('editContact', editPayload(c));   // sync Hot flag — full record, no blanking
+      pushPA('editContact', { contactId: cid, hot: 'Yes' });
       autoHot = true;
     }
   }
@@ -5486,7 +5751,7 @@ async function saveTouch() {
   if (state.view==='activity') renderActivity();
 
   syncWrite(isEdit ? 'editTouch' : 'addTouch', entry);
-  try { var _hb=document.getElementById('tmHot'); if(_hb && _hb.checked){ var _cs=getContacts(); var _c=_cs.find(function(x){return x.contactId===cid;}); if(_c && !_c.hot){ _c.hot=true; _c.hotSince=todayISO(); saveContacts(_cs); pushPA('editContact', editPayload(_c)); if(typeof refreshHotCount==='function') refreshHotCount(); } } } catch(e){}
+  try { var _hb=document.getElementById('tmHot'); if(_hb && _hb.checked){ var _cs=getContacts(); var _c=_cs.find(function(x){return x.contactId===cid;}); if(_c && !_c.hot){ _c.hot=true; _c.hotSince=todayISO(); saveContacts(_cs); pushPA('editContact', { contactId: cid, hot: 'Yes' }); if(typeof refreshHotCount==='function') refreshHotCount(); } } } catch(e){}
   editingTouchKey = null;
 }
 
@@ -5539,7 +5804,7 @@ function logAgentTouch(t) {
       c.hotSince = entry.date || todayISO();
       saveContacts(contacts);
       refreshHotCount();
-      pushPA('editContact', editPayload(c));
+      pushPA('editContact', { contactId: cid, hot: 'Yes' });
     }
   }
   if (entry.result === 'Bad contact info' && entry.method === 'Email') markEmailBounced(cid, entry.date);   // v132
@@ -5597,6 +5862,7 @@ function openContactModal(cid) {
   // Remember the record as it was opened. A job change is "company differs from
   // what it was when this modal opened", which is what lets us offer a new email
   // without nagging on every edit.
+  window.__origContact = _editing ? { ..._editing } : null;   // v148: a save sends only what differs from this
   window.__origCompany = _editing ? (_editing.company || '') : '';
   window.__origEmail   = _editing ? (_editing.email   || '') : '';
   window.__origEmailSource = _editing ? (_editing.emailSource || '') : '';
@@ -6063,6 +6329,9 @@ function capName(s) {
 //   saveContact({ verified: true, by: 'Hygiene Sweep' })   — stamp Verified on LinkedIn
 //   saveContact({ emailSource: 'apollo-verified' })        — say where the address came from
 // (optional verifiedOn / emailSourceDate 'YYYY-MM-DD' for back-dating.)
+// v148: resolves when the workbook write has finished — { ok: true, contactId } or
+// { ok: false, contactId, reason, pending }. pending = saved on this device and
+// still being retried.
 async function saveContact(opts) {
   opts = (opts && typeof opts === 'object' && !(typeof Event !== 'undefined' && opts instanceof Event)) ? opts : {};
   if (opts.emailSource && !EMAIL_SOURCES.includes(opts.emailSource)) throw new Error('saveContact: emailSource must be one of ' + EMAIL_SOURCES.join(', '));
@@ -6075,16 +6344,15 @@ async function saveContact(opts) {
     toast('Missing: ' + missing.join(', '));
     const firstBad = CONTACT_REQUIRED.find(([, label]) => missing.includes(label));
     document.getElementById(firstBad[0]).focus();
-    return;
+    return { ok: false, reason: 'missing: ' + missing.join(', ') };
   }
-  { var _b=document.getElementById('cmSaveBtn'); if(_b){ if(_b.disabled) return; _b.disabled=true; _b.textContent='Saving\u2026'; setTimeout(function(){ _b.disabled=false; _b.textContent='Save Contact'; }, 1500); } }
+  { var _b=document.getElementById('cmSaveBtn'); if(_b){ if(_b.disabled) return { ok:false, reason:'a save is already running' }; _b.disabled=true; _b.textContent='Saving\u2026'; setTimeout(function(){ _b.disabled=false; _b.textContent='Save Contact'; }, 1500); } }
   const first = capName(document.getElementById('cmFirst').value);
   const last = capName(document.getElementById('cmLast').value);
   // Snap to the spelling already in the directory so "lennar" / "Lennar Homes"
   // don't split one builder into several cards and report rows.
   const company = canonCompany(document.getElementById('cmCompany').value);
 
-  const contacts = getContacts();
   const payload = {
     first, last, company,
     title: titleForSave(),
@@ -6096,23 +6364,39 @@ async function saveContact(opts) {
     lastEdited: todayISO()
   };
 
-  let syncAction, syncPayload;
+  let syncAction, syncPayload, logPayload;
   if (editingContactId) {
-    const c = contacts.find(x => x.contactId === editingContactId);
-    const vf = verifyFieldsForSave(c, payload.email, opts);   // v132: only what this save changes
-    Object.assign(c, payload, vf);
+    const cid = editingContactId, orig = window.__origContact || {};
+    const vf = verifyFieldsForSave(orig, payload.email, opts);   // v132: only what this save changes
+    const changed = { lastEdited: payload.lastEdited };
+    for (const k of ['first','last','company','title','email','phone','linkedin','city','state'])
+      if (payload[k] !== (orig[k] || '')) changed[k] = payload[k];
+    Object.assign(changed, vf);
+    // Everything above was read from the form first: the wait below can outlast it.
+    if (!contactFresh(cid)) {
+      toast('Reading the workbook first\u2026');
+      if (!(await ensureContactFresh(cid))) { toast(_staleMsg()); return { ok: false, contactId: cid, reason: STALE_REASON }; }
+    }
+    const contacts = getContacts();
+    const c = contacts.find(x => x.contactId === cid);
+    if (!c) { toast('Not saved \u2014 this contact is no longer in the workbook'); return { ok: false, contactId: cid, reason: 'contact not found' }; }
+    Object.assign(c, changed);
     saveContacts(contacts);
-    state.selectedContact = editingContactId;
+    state.selectedContact = cid;
     syncAction = 'editContact';
-    syncPayload = editPayload(c, vf);   // full record (c already carries active/hot from the loaded book)
-    toast('Contact updated');
+    syncPayload = Object.assign({ contactId: cid }, changed);
+    logPayload = editPayload(c, vf);   // the ledger keeps the full record, in case it ever has to be re-added
   } else {
+    if (!contactFresh()) {
+      toast('Reading the workbook first\u2026');
+      if (!(await ensureContactFresh())) { toast(_staleMsg()); return { ok: false, reason: STALE_REASON }; }
+    }
     // GUARDRAIL: refuse to create a contact (and mint an ID) unless the real
     // contact book is loaded — otherwise we'd generate an ID that collides with
     // existing SharePoint rows.
     if (!contactsAreLoaded()) {
       toast('Contacts aren\u2019t loaded yet — can\u2019t add safely. Load the contact list first.');
-      return;
+      return { ok: false, reason: 'contacts not loaded' };
     }
     // Check the workbook's real high-water mark before minting an ID, so two
     // people adding at the same time can't land on the same number.
@@ -6126,54 +6410,112 @@ async function saveContact(opts) {
                     verifiedOn:'', verifiedBy:'', emailSource:'', emailSourceDate:'',
                     addedBy: addedByName(opts && opts.addedBy), ...payload,
                     ...verifyFieldsForSave({}, payload.email, opts) };
+    const contacts = getContacts();
     contacts.push(entry);
     saveContacts(contacts);
     state.selectedContact = newId;
     syncAction = 'addContact';
     const { _localAt, ...cleanPayload } = entry;   // don't ship the local marker
-    syncPayload = cleanPayload;
-    toast('Contact added');
+    syncPayload = logPayload = cleanPayload;
   }
 
   // Record it so "Check saved work" can prove it reached the workbook — and
   // re-send it if it didn't.
-  try { logWrite(syncAction, syncPayload); } catch(e) {}
+  try { logWrite(syncAction, logPayload); } catch(e) {}
   closeContactModal();
   if (state.view==='contacts') { renderContacts(); renderContactDetail(state.selectedContact); }
   else switchView('contacts');
-  syncWrite(syncAction, syncPayload);
+  // Answer within ACTIVE_WAIT_MS even if the write is stuck; it stays queued.
+  const ok = await Promise.race([syncWrite(syncAction, syncPayload), new Promise(r => setTimeout(() => r(false), ACTIVE_WAIT_MS))]);
+  return ok ? { ok: true, contactId: syncPayload.contactId }
+            : { ok: false, contactId: syncPayload.contactId, pending: true, reason: 'not in the workbook yet \u2014 still retrying' };
 }
 
-function reactivateContact() {
-  if (!editingContactId) return;
-  const contacts = getContacts();
-  const c = contacts.find(x => x.contactId === editingContactId);
-  if (!c) return;
-  if (!confirm('Reactivate this contact?\n\nThey\'ll reappear in the directory with all of their previous touch history intact.')) return;
-  c.active = true;
-  c.lastEdited = todayISO();
-  saveContacts(contacts);
-  syncWrite('editContact', editPayload(c));
-  closeContactModal();
-  state.selectedContact = c.contactId;
-  toast('Contact reactivated');
-  renderContacts();
-  renderContactDetail(c.contactId);
+// v148: both finish only when the workbook has the change. They write it, then
+// re-read that one row from the workbook (never the local copy) to confirm.
+// Resolve to { ok: true, contactId } or { ok: false, contactId, reason, pending }.
+const ACTIVE_WAIT_MS = 35000;      // answer the caller by then; the work carries on
+async function _confirmActive(cid, active) {
+  let seen = null;
+  for (const wait of [0, 1500, 3000, 4000]) {
+    if (wait) await new Promise(r => setTimeout(r, wait));
+    const r = await readContactRow(cid);
+    if (!r || !r.row) continue;
+    seen = _isActiveCell(r.row['Active']);
+    if (seen === active) return { ok: true };
+  }
+  return { ok: false, seen };
 }
-function markInactive() {
-  if (!editingContactId) return;
-  if (!confirm('Mark this contact inactive? They\'ll be hidden from the directory but their history is kept.')) return;
-  const contacts = getContacts();
-  const c = contacts.find(x => x.contactId === editingContactId);
-  c.active = false;
+async function _writeActive(cid, active) {
+  if (!contactFresh(cid)) {
+    toast('Reading the workbook first\u2026');
+    if (!(await ensureContactFresh(cid))) return { ok: false, contactId: cid, reason: STALE_REASON, msg: _staleMsg() };
+  }
+  const contacts = getContacts(), c = contacts.find(x => x.contactId === cid);
+  if (!c) return { ok: false, contactId: cid, reason: 'contact not found' };
+  c.active = active;
+  const change = { contactId: cid, active: active ? 'Yes' : 'No' };
+  if (active) change.lastEdited = c.lastEdited = todayISO();
   saveContacts(contacts);
-  pushPA('editContact', editPayload(c));   // full record; active now "" so the row is hidden but not blanked
+  try { logWrite('editContact', editPayload(c)); } catch (e) {}
+  if (state.view === 'contacts') renderContacts();
+  let r = null;
+  for (let i = 0; i < 2; i++) {          // a second write only if the workbook still disagrees
+    if (!(await pushPA('editContact', change)))
+      return { ok: false, contactId: cid, pending: true, reason: 'not in the workbook yet \u2014 still retrying' };
+    r = await _confirmActive(cid, active);
+    if (r.ok) return { ok: true, contactId: cid };
+    if (r.seen === null) return { ok: false, contactId: cid, reason: 'written, but the workbook could not be re-read to confirm it' };
+  }
+  // The workbook has the last word: show what it says.
+  const cs = getContacts(), cur = cs.find(x => x.contactId === cid);
+  if (cur) { cur.active = r.seen; saveContacts(cs); try { logWrite('editContact', editPayload(cur)); } catch (e) {} }
+  _contactLanded.delete(cid);
+  if (state.view === 'contacts') renderContacts();
+  return { ok: false, contactId: cid, reason: 'the workbook still shows this contact as ' + (r.seen ? 'active' : 'inactive') };
+}
+async function _setContactActive(cid, active) {
+  const who = c => c ? ((c.first || '') + ' ' + (c.last || '')).trim() : 'Contact';
+  const name = who(contactById(cid));
+  toast(active ? 'Reactivating\u2026' : 'Marking inactive\u2026');
+  const work = _writeActive(cid, active).catch(e => { console.error(e); return { ok: false, contactId: cid, reason: String(e && e.message || e) }; });
+  const say = r => {
+    updateSyncBadge();
+    if (r.ok) toast(active ? '\u2713 ' + name + ' reactivated' : '\u2713 ' + name + ' marked inactive');
+    else { toast('\u26a0 ' + (r.msg || name + (active ? ' not reactivated: ' : ' not marked inactive: ') + r.reason)); if (r.pending) showSyncTrouble(); }
+  };
+  let timer;
+  const late = new Promise(res => { timer = setTimeout(() => res({ ok: false, contactId: cid, pending: true, reason: 'not confirmed after ' + ACTIVE_WAIT_MS / 1000 + ' seconds \u2014 still trying' }), ACTIVE_WAIT_MS); });
+  const first = await Promise.race([work, late]);
+  clearTimeout(timer);
+  say(first);
+  if (first.reason && /still trying$/.test(first.reason)) work.then(say);
+  return first;
+}
+async function reactivateContact() {
+  if (!editingContactId) return { ok: false, reason: 'no contact open' };
+  const cid = editingContactId;
+  if (!contactById(cid)) return { ok: false, contactId: cid, reason: 'contact not found' };
+  if (!confirm('Reactivate this contact?\n\nThey\'ll reappear in the directory with all of their previous touch history intact.')) return { ok: false, contactId: cid, reason: 'cancelled' };
+  closeContactModal();
+  state.selectedContact = cid;
+  const p = _setContactActive(cid, true);
+  renderContacts();
+  renderContactDetail(cid);
+  return p;
+}
+async function markInactive() {
+  if (!editingContactId) return { ok: false, reason: 'no contact open' };
+  const cid = editingContactId;
+  if (!contactById(cid)) return { ok: false, contactId: cid, reason: 'contact not found' };
+  if (!confirm('Mark this contact inactive? They\'ll be hidden from the directory but their history is kept.')) return { ok: false, contactId: cid, reason: 'cancelled' };
   closeContactModal();
   state.selectedContact = null;
-  toast('Contact marked inactive');
+  const p = _setContactActive(cid, false);
   renderContacts();
   document.getElementById('contactDetail').innerHTML = '<div class="empty">Select a contact to see details and touch history.</div>';
   document.getElementById('contactDetailActions').innerHTML = '';
+  return p;
 }
 
 // ============================================================
@@ -6602,7 +6944,8 @@ async function startApp() {
   renderOverdueBanner();
   maybeShowFirstRun();
   maybeShowWhatsNew();
-  await flushPendingWrites();
+  await _flushTouchWrites();
+  drainContactWrites();   // the read overlays anything still waiting, so it needn't be waited for
   // Through readIfStale, not the loaders directly, so _lastRead is stamped and
   // the first focus/visibility event doesn't judge the data stale and start a
   // second full read on top of this one.
