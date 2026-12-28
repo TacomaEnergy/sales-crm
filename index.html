@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v148 · contact saves land in order, inactive stays inactive)</title>
+<title>Tacoma Energy — Sales CRM (v149 · updates itself, required fields, data health check)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -559,6 +559,7 @@
   <div class="nav-right">
     <span id="syncStatus" onclick="syncNow()" title="Click to retry any unsaved changes and refresh" style="cursor:pointer;font-size:11.5px;font-weight:700;margin-right:6px"></span>
     <span onclick="openReconcile()" title="Verify every touch logged on this device reached the workbook" style="cursor:pointer;font-size:11.5px;font-weight:700;color:#9fc4dd;margin-right:6px">Check saved work</span>
+    <span id="navHealth" onclick="openHealth()" title="Duplicates, bad emails and other things to clean up" style="display:none;cursor:pointer;font-size:11.5px;font-weight:700;color:#9fc4dd;margin-right:6px">Data health</span>
     <span onclick="openFirstRun()" title="Quick reminder of how this works" style="cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;border:1px solid rgba(255,255,255,.35);color:#cfe6f6;font-size:12px;font-weight:800;margin-right:8px">?</span>
     <span class="lbl">Logging as</span>
     <select class="rep-switch" id="repSwitch" onchange="onRepSwitch()" title="Who you are — sets the rep on touches you log"></select>
@@ -907,6 +908,17 @@
   </div>
 </div>
 
+<div class="modal-bg" id="healthModal">
+  <div class="modal" style="width:min(760px,100%)">
+    <div class="modal-head"><h3>Data health</h3><button class="modal-x" onclick="closeHealth()">&times;</button></div>
+    <div class="modal-body" id="healthBody" style="gap:10px"></div>
+    <div class="modal-foot"><button class="btn ghost" onclick="closeHealth()">Close</button></div>
+  </div>
+</div>
+<div id="updateBar" role="status" style="display:none;position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;background:#0e2f4a;color:#fff;border-radius:10px;padding:10px 14px;font-size:13px;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.25);align-items:center;gap:12px">
+  <span>A new version of the CRM is ready.</span><button class="btn green sm" onclick="applyUpdate(true)">Reload now</button>
+</div>
+
 <!-- ADD TOUCH MODAL -->
 <div class="modal-bg" id="touchModal">
   <div class="modal">
@@ -973,9 +985,9 @@
         <div class="new-hint" id="cmNewHint">✓ New builder — will be added to the directory</div>
         <div id="cmCompanyHint" style="display:none;font-size:12px;margin-top:5px;background:var(--amber-light,#fdf6e7);border:1px solid #f0d28a;color:#7a5200;border-radius:7px;padding:8px 10px;line-height:1.5"></div>
       </div>
-      <div><label class="fld">Title / Position</label><input type="text" id="cmTitleField" list="cmTitleList" autocomplete="off" placeholder="Start typing — e.g. Purchasing Manager" oninput="onTitleInput()" onblur="onTitleBlur()" /><datalist id="cmTitleList"></datalist><div id="cmTitleHint" role="button" tabindex="0" onclick="undoTitleCorrection()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();undoTitleCorrection()}" style="display:none;font-size:11px;color:#1c7a2e;margin-top:3px;line-height:1.4;cursor:pointer"></div></div>
+      <div><label class="fld" for="cmTitleField">Title / Position<span class="req req-add" aria-hidden="true">*</span></label><input type="text" id="cmTitleField" list="cmTitleList" autocomplete="off" placeholder="Start typing — e.g. Purchasing Manager" oninput="onTitleInput()" onblur="onTitleBlur()" /><datalist id="cmTitleList"></datalist><div id="cmTitleHint" role="button" tabindex="0" onclick="undoTitleCorrection()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();undoTitleCorrection()}" style="display:none;font-size:11px;color:#1c7a2e;margin-top:3px;line-height:1.4;cursor:pointer"></div></div>
       <div class="frow">
-        <div><label class="fld">Email</label><input type="email" id="cmEmail" oninput="onEmailInput()" placeholder="name@builder.com" />
+        <div><label class="fld" for="cmEmail">Email<span class="req req-add" aria-hidden="true">*</span></label><input type="email" id="cmEmail" oninput="onEmailInput()" placeholder="name@builder.com" />
           <select id="cmEmailSource" onchange="window.__srcPicked=true" title="Where this address came from" style="margin-top:4px;font-size:12px;padding:4px 6px;color:var(--muted)">
             <option value="">Email source — not recorded</option>
             <option value="apollo-verified">Apollo-verified</option>
@@ -999,7 +1011,7 @@
       <button class="btn ghost" id="cmDeleteBtn" style="display:none;margin-right:auto" onclick="markInactive()">Mark Inactive</button>
       <button class="btn green" id="cmReactivateBtn" style="display:none;margin-right:auto" onclick="reactivateContact()">Reactivate Contact</button>
       <button class="btn ghost" onclick="closeContactModal()">Cancel</button>
-      <button class="btn green" id="cmSaveBtn" onclick="saveContact()">Save Contact</button>
+      <button class="btn green" id="cmSaveBtn" onclick="saveContact({ ui: true })">Save Contact</button>
     </div>
   </div>
 </div>
@@ -1889,13 +1901,13 @@ function contactFresh(cid) {
 }
 async function ensureContactFresh(cid) {
   for (let i = 0; i < 2 && !contactFresh(cid); i++) {
-    if (!authOK()) return false;
+    if (!getAppKey()) return false;          // v149: the sign-in screen alone doesn't block, the fresh read is what matters
     await loadContactsFromSharePoint();      // joins the read already running, if any
   }
   return contactFresh(cid);
 }
 function _staleMsg() {
-  return authOK() ? 'Not saved \u2014 couldn\u2019t read the workbook. Try again in a minute.'
+  return getAppKey() ? 'Not saved \u2014 couldn\u2019t read the workbook. Try again in a minute.'
                   : 'Not saved \u2014 sign in first so the contact list can refresh.';
 }
 
@@ -2636,7 +2648,9 @@ function _gateSawSuccess() {
     console.warn('[gate] widening to ' + _flowGate.max + ' concurrent');
   }
 }
+let _lastWriteAt = 0;   // any write, so a self-update never lands in the middle of a batch
 async function flowFetch(url, opts, priority) {
+  if (url !== POWER_AUTOMATE.readContacts && url !== POWER_AUTOMATE.readTouches && url !== POWER_AUTOMATE.readUsers) _lastWriteAt = Date.now();
   // Writes skip the queue. Reads are bulk (22 pages for contacts) and are what
   // throttles Excel; a single write adds almost nothing. Making a rep's touch
   // wait behind a background refresh is the one delay that actually costs
@@ -5912,6 +5926,7 @@ function openContactModal(cid) {
   _keepOption('cmCity', c?.city);
   document.getElementById('cmCity').value = c?.city || '';
   markMissingContactFields([]);   // no red left over from the last contact
+  document.querySelectorAll('#contactModal .req-add').forEach(e => { e.style.display = cid ? 'none' : ''; });
 
   // Evaluate once on open so a record already holding a wrong-domain address
   // surfaces the offer without the rep having to touch anything.
@@ -5947,15 +5962,20 @@ const CONTACT_REQUIRED = [
   ['cmFirst', 'First name'], ['cmLast', 'Last name'], ['cmCompany', 'Company'],
   ['cmCity', 'City'], ['cmState', 'State'],
 ];
+// v149: a NEW contact added with the Save button also needs a job title and an
+// email. Edits don't (a job change clears the old address), and neither do the
+// agents, which call saveContact() directly and may only have a LinkedIn profile.
+const CONTACT_REQUIRED_ADD = [['cmTitleField', 'Job title'], ['cmEmail', 'Email']];
+const EMAIL_OK = /^[^\s@,;]+@[^\s@,;]+\.[a-z]{2,}$/i;
 // Labels of the required fields that are blank once trimmed ("  " is blank).
-function missingContactFields() {
-  return CONTACT_REQUIRED
+function missingContactFields(ui) {
+  return CONTACT_REQUIRED.concat(ui && !editingContactId ? CONTACT_REQUIRED_ADD : [])
     .filter(([id]) => !String(document.getElementById(id).value || '').trim())
     .map(([, label]) => label);
 }
 // Outline exactly the fields named in `missing`; clear the rest.
 function markMissingContactFields(missing) {
-  CONTACT_REQUIRED.forEach(([id, label]) => {
+  CONTACT_REQUIRED.concat(CONTACT_REQUIRED_ADD).forEach(([id, label]) => {
     const el = document.getElementById(id);
     const bad = missing.includes(label);
     el.classList.toggle('fld-missing', bad);
@@ -5963,7 +5983,7 @@ function markMissingContactFields(missing) {
   });
 }
 // Filling a highlighted field clears its red straight away, not on the next Save.
-CONTACT_REQUIRED.forEach(([id]) => {
+CONTACT_REQUIRED.concat(CONTACT_REQUIRED_ADD).forEach(([id]) => {
   const el = document.getElementById(id);
   if (!el) return;
   const clear = () => { if (el.value.trim()) { el.classList.remove('fld-missing'); el.removeAttribute('aria-invalid'); } };
@@ -6338,14 +6358,22 @@ async function saveContact(opts) {
   // Required: First, Last, Company, City, State — for adds and edits alike.
   // Checked before anything else (including the double-click guard below) so a
   // blocked save writes nothing, queues nothing and leaves the button usable.
-  const missing = missingContactFields();
+  const missing = missingContactFields(opts.ui);
   markMissingContactFields(missing);
   if (missing.length) {
     toast('Missing: ' + missing.join(', '));
-    const firstBad = CONTACT_REQUIRED.find(([, label]) => missing.includes(label));
+    const firstBad = CONTACT_REQUIRED.concat(CONTACT_REQUIRED_ADD).find(([, label]) => missing.includes(label));
     document.getElementById(firstBad[0]).focus();
     return { ok: false, reason: 'missing: ' + missing.join(', ') };
   }
+  // A malformed address someone just typed. One already on file doesn't block an edit.
+  { const em = document.getElementById('cmEmail').value.trim();
+    if (opts.ui && em && !EMAIL_OK.test(em) && em.toLowerCase() !== String((editingContactId && window.__origEmail) || '').toLowerCase()) {
+      markMissingContactFields(['Email']);
+      toast('That email doesn\u2019t look right \u2014 check it');
+      document.getElementById('cmEmail').focus();
+      return { ok: false, reason: 'bad email' };
+    } }
   { var _b=document.getElementById('cmSaveBtn'); if(_b){ if(_b.disabled) return { ok:false, reason:'a save is already running' }; _b.disabled=true; _b.textContent='Saving\u2026'; setTimeout(function(){ _b.disabled=false; _b.textContent='Save Contact'; }, 1500); } }
   const first = capName(document.getElementById('cmFirst').value);
   const last = capName(document.getElementById('cmLast').value);
@@ -6886,6 +6914,10 @@ function maybeShowFirstRun() {
 // To announce the next release, add one entry here. Nothing else to touch.
 const WHATSNEW_KEY = 'crm_seen_whatsnew';
 const RELEASE_NOTES = [
+  { v: 149, title: 'New contacts need the full details', items: [
+      'Adding a contact now needs <b>first and last name, builder, job title, email, city and state</b>. Anything missing is outlined in red.',
+      'The app now updates itself, so you won\u2019t be left on an old version.'
+    ]},
   { v: 107, title: 'Contact details where you need them', items: [
       'Opening <b>Log a Touch</b> now shows that person\u2019s phone, email and LinkedIn right in the box \u2014 tap to dial or start an email without closing it.',
       'A contact\u2019s record, and every follow-up card, now lists the <b>other people at that builder</b> with their email addresses on the row.',
@@ -6941,6 +6973,7 @@ function maybeShowWhatsNew() {
 }
 async function startApp() {
   document.getElementById('navLogout').style.display = '';
+  showHealthLink();
   renderOverdueBanner();
   maybeShowFirstRun();
   maybeShowWhatsNew();
@@ -6954,6 +6987,193 @@ async function startApp() {
   loadUsersFromSharePoint();
   _lastRefresh = Date.now();
 }
+
+// ============================================================
+//  SELF-UPDATE (v149)
+//  GitHub Pages lets a browser reuse index.html for 10 minutes and an open tab
+//  never looks again, so people kept running old versions after a fix shipped.
+//  The app now asks for the live version on load, on focus and every 10 minutes.
+//  A page that has only just opened reloads straight away. A tab in use waits
+//  until nothing is open, typed or saving, and shows a Reload button meanwhile.
+//  Agents: set window.__noAutoReload = true to hold it off during a run.
+// ============================================================
+const UPDATE_EVERY_MS = 10 * 60000, UPDATE_IDLE_MS = 3 * 60000, UPDATE_WRITE_QUIET_MS = 10 * 60000;
+const _pageOpenedAt = Date.now();
+let _lastInput = 0, _lastUpdateCheck = 0, _newBuild = 0;
+['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => window.addEventListener(ev, () => { _lastInput = Date.now(); }, { passive: true, capture: true }));
+async function _liveBuild() {
+  const r = await fetch(location.pathname, { cache: 'no-cache' });
+  if (!r.ok) return 0;
+  const m = (await r.text()).slice(0, 4000).match(/<title>[^<]*\(v(\d+)/);
+  return m ? +m[1] : 0;
+}
+function _updateIsSafe() {
+  if (window.__noAutoReload || pendingCount() || _cwDrain || _flushing) return false;
+  for (const e of _touchEdits.values()) if (e.landed === null) return false;
+  if (document.querySelector('.modal-bg.open')) return false;
+  const now = Date.now();
+  if (!_lastInput && !_lastWriteAt && now - _pageOpenedAt < 30000) return true;   // just opened, nothing started
+  const el = document.activeElement;
+  if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && document.visibilityState === 'visible' && now - _lastInput < 30 * 60000) return false;
+  return now - _lastInput > UPDATE_IDLE_MS && now - _lastWriteAt > UPDATE_WRITE_QUIET_MS && now - _pageOpenedAt > UPDATE_IDLE_MS;
+}
+function applyUpdate(byUser) {
+  // Never loop: one automatic reload per new version every 10 minutes.
+  try {
+    const last = JSON.parse(sessionStorage.getItem('crm_update_try') || 'null');
+    if (!byUser && last && last.v === _newBuild && Date.now() - last.at < UPDATE_EVERY_MS) return;
+    sessionStorage.setItem('crm_update_try', JSON.stringify({ v: _newBuild, at: Date.now() }));
+  } catch (e) { if (!byUser) return; }
+  location.reload();
+}
+async function checkForUpdate(force) {
+  if (_newBuild > _buildNum()) { if (_updateIsSafe()) applyUpdate(); return; }
+  if (!force && Date.now() - _lastUpdateCheck < UPDATE_EVERY_MS) return;
+  _lastUpdateCheck = Date.now();
+  let v = 0;
+  try { v = await _liveBuild(); } catch (e) { return; }
+  if (!(v > _buildNum())) return;
+  _newBuild = v;
+  document.getElementById('updateBar').style.display = 'flex';
+  if (_updateIsSafe()) applyUpdate();
+}
+if (/^https?:$/.test(location.protocol)) {
+  checkForUpdate(true);
+  setInterval(checkForUpdate, 60000);       // cheap: only asks the server every 10 minutes
+  window.addEventListener('focus', () => checkForUpdate());
+}
+
+// ============================================================
+//  DATA HEALTH (v149) — read only. It lists; it never merges, edits or deletes.
+//  runHealthCheck() reads the workbook fresh and compares with the last check from
+//  an earlier week on this device. The Monday morning run emails what is new.
+// ============================================================
+const HEALTH_KEY = 'crm_health', HEALTH_GAP_DAYS = 4;
+const HEALTH_LABELS = {
+  cameBack:   ['Marked inactive, now active again', 'These should still be inactive unless someone reactivated them.'],
+  dupPeople:  ['Possible duplicate people', 'Same LinkedIn page, same email, or same name at the same builder.'],
+  dupRows:    ['Duplicate rows in the workbook', 'The app uses the first row, so the extra one is harmless but should go.'],
+  builders:   ['Builder names that may be one company', 'Different spellings split one builder across cards and reports.'],
+  badEmail:   ['Emails that can\u2019t be right', 'Missing an @ or a proper ending.'],
+  bounced:    ['Active contacts with a bounced email', 'Need a new address.'],
+  incomplete: ['Active contacts missing a name, builder, city or state', ''],
+  newGaps:    ['Added since Dec 29 without a job title or email', 'Reps can\u2019t save these; they come from the agents.'],
+  touches:    ['Touches with a problem', 'No matching contact, a duplicate row, or a bad or future date.'],
+  system:     ['App and workbook', '']
+};
+function _coKey(n) {
+  return String(n || '').toLowerCase().replace(/&/g, 'and').replace(/\b(homes?|inc|llc|corp|co|company|group|builders?|communities|construction|the|lp|ltd)\b/g, '').replace(/[^a-z0-9]/g, '');
+}
+async function runHealthCheck() {
+  const t0 = performance.now();
+  const [cr, tr] = await Promise.all([fetchPages(POWER_AUTOMATE.readContacts, 40, 256), fetchPages(POWER_AUTOMATE.readTouches, 40, 256)]);
+  const secs = (performance.now() - t0) / 1000;
+  if (cr.failedPages.length || tr.failedPages.length || !cr.rows.length || !tr.rows.length) return { ok: false, reason: 'the workbook could not be read completely' };
+  const L = {}; Object.keys(HEALTH_LABELS).forEach(k => L[k] = []);
+  const add = (k, key, text, ids) => L[k].push({ key, text, ids: ids || [] });
+  const s = v => String(v == null ? '' : v).trim();
+  const seen = new Map(), C = [];
+  for (const r of cr.rows) {
+    const id = s(r['Contact ID']); if (!id) continue;
+    if (seen.has(id)) { seen.set(id, seen.get(id) + 1); continue; }
+    seen.set(id, 1);
+    C.push({ id, first: s(r['First Name']), last: s(r['Last Name']), company: s(r['Company']), title: s(r['Title']), city: s(r['City']), state: s(r['State']), email: s(r['Email']).toLowerCase(),
+             li: (s(r['LinkedIn URL']).toLowerCase().match(/linkedin\.com\/in\/([^\/?#]+)/) || [])[1] || '', active: _isActiveCell(r['Active']), added: normDate(r['Date Added']), verified: normDate(r['Verified On']), src: s(r['Email Source']) });
+  }
+  const byId = new Map(C.map(c => [c.id, c])), A = C.filter(c => c.active);
+  const who = c => (c.first + ' ' + c.last).trim() + ' \u00b7 ' + (c.company || 'no builder') + ' \u00b7 ' + (c.city || 'no city');
+  // duplicate people
+  const groups = new Map(), norm = v => v.toLowerCase().replace(/[^a-z0-9]/g, '');
+  [['same LinkedIn page', c => c.li], ['same email', c => c.email], ['same name and builder', c => norm(c.first + c.last) && norm(c.first + c.last) + '|' + _coKey(c.company)]].forEach(([why, f]) => {
+    const m = new Map();
+    A.forEach(c => { const k = f(c); if (k) { if (!m.has(k)) m.set(k, []); m.get(k).push(c); } });
+    m.forEach(g => { if (g.length < 2) return; const key = g.map(c => c.id).sort().join('='); if (!groups.has(key)) groups.set(key, { g, why: [] }); groups.get(key).why.push(why); });
+  });
+  groups.forEach((v, key) => add('dupPeople', key, v.g.map(who).join('  =  ') + ' (' + v.why.join(', ') + ')', v.g.map(c => c.id)));
+  seen.forEach((n, id) => { if (n > 1) add('dupRows', id, who(byId.get(id)) + ' \u2014 ' + n + ' rows', [id]); });
+  // builder spellings
+  const co = new Map();
+  A.forEach(c => { const k = _coKey(c.company); if (!k) return; if (!co.has(k)) co.set(k, new Map()); const m = co.get(k); m.set(c.company, (m.get(c.company) || 0) + 1); });
+  co.forEach((m, k) => { if (m.size > 1) add('builders', [...m.keys()].sort().join('|'), [...m].sort((a, b) => b[1] - a[1]).map(x => x[0] + ' (' + x[1] + ')').join('  =  ')); });
+  A.forEach(c => {
+    if (c.email && !EMAIL_OK.test(c.email)) add('badEmail', c.id + c.email, who(c) + ' \u2014 ' + c.email, [c.id]);
+    if (c.src === 'bounced') add('bounced', c.id, who(c), [c.id]);
+    const miss = ['first', 'last', 'company', 'city', 'state'].filter(k => !c[k] || c[k] === '-');
+    if (miss.length) add('incomplete', c.id, who(c) + ' \u2014 no ' + miss.map(k => ({ first: 'first name', last: 'last name', company: 'builder' })[k] || k).join(', '), [c.id]);
+    if (c.added >= '2026-12-29' && (!c.title || !c.email)) add('newGaps', c.id, who(c) + ' \u2014 no ' + [!c.title && 'job title', !c.email && 'email'].filter(Boolean).join(' or '), [c.id]);
+  });
+  // touches
+  const today = todayISO(), tk = new Set(); let orphan = 0, dupT = 0, badD = 0;
+  tr.rows.forEach(t => {
+    const id = s(t['Touch ID']), cid = s(t['Contact ID']); if (!id) return;
+    const k = cid + '|' + id, d = normDate(t['Date']);
+    if (tk.has(k)) dupT++; tk.add(k);
+    if (!byId.has(cid)) orphan++;
+    if (!/^\d{4}-\d\d-\d\d$/.test(d) || d > today) badD++;
+  });
+  if (orphan) add('touches', 'orphan' + orphan, orphan + ' with no matching contact');
+  if (dupT) add('touches', 'dup' + dupT, dupT + ' duplicate row' + (dupT > 1 ? 's' : ''));
+  if (badD) add('touches', 'date' + badD, badD + ' with a bad or future date');
+  // app and workbook
+  const cap = Math.round(100 * cr.rows.length / (40 * 256)), tcap = Math.round(100 * tr.rows.length / (40 * 256));
+  if (cap >= 80 || tcap >= 80) add('system', 'cap', 'Close to the most rows the app can read: contacts ' + cap + '%, touches ' + tcap + '%');
+  if (secs > 25) add('system', 'slow', 'Slow full read: ' + Math.round(secs) + ' seconds');
+  if (pendingCount()) add('system', 'pending', pendingCount() + ' change(s) on this device not in the workbook yet');
+  // compare with the last check from an earlier week
+  let store_ = {}; try { store_ = JSON.parse(store.get(HEALTH_KEY)) || {}; } catch (e) {}
+  const old = store_.last && daysBetween(store_.last.date) >= HEALTH_GAP_DAYS ? store_.last : store_.base || null;
+  if (old && old.inactive) old.inactive.forEach(id => { const c = byId.get(id); if (c && c.active) add('cameBack', id, who(c), [id]); });
+  const d90 = new Date(); d90.setDate(d90.getDate() - 90); const cut = _localISO(d90);
+  const stats = { active: A.length, verified90: A.filter(c => c.verified >= cut).length, noEmail: A.filter(c => !c.email).length, noTitle: A.filter(c => !c.title || c.title === '-').length, noLinkedIn: A.filter(c => !c.li).length };
+  const was = old ? new Set(old.keys) : null;
+  const all = Object.keys(L).flatMap(k => L[k].map(i => k + ':' + i.key));
+  Object.keys(L).forEach(k => L[k].forEach(i => { i.isNew = !!was && !was.has(k + ':' + i.key); }));
+  const cur = { date: today, keys: all, stats, inactive: C.filter(c => !c.active).map(c => c.id) };
+  store.set(HEALTH_KEY, JSON.stringify({ base: old || cur, last: cur }));
+  return { ok: true, date: today, since: old ? old.date : null, seconds: +secs.toFixed(1), rows: { contacts: cr.rows.length, touches: tr.rows.length }, stats, before: old ? old.stats : null, lists: L, newCount: Object.values(L).flat().filter(i => i.isNew).length };
+}
+function _healthStat(r, k, label) {
+  const n = r.stats[k], b = r.before ? r.before[k] : null, d = b === null ? 0 : n - b;
+  return label + ' ' + n.toLocaleString() + (d ? ' (' + (d > 0 ? '+' : '\u2212') + Math.abs(d).toLocaleString() + ')' : '');
+}
+function _healthStatsLine(r) {
+  return [Math.round(100 * r.stats.verified90 / r.stats.active) + '% of ' + r.stats.active.toLocaleString() + ' active contacts verified on LinkedIn in 90 days' + (r.before ? ' (was ' + Math.round(100 * r.before.verified90 / r.before.active) + '%)' : ''),
+          _healthStat(r, 'noEmail', 'no email'), _healthStat(r, 'noTitle', 'no job title'), _healthStat(r, 'noLinkedIn', 'no LinkedIn')].join(' \u00b7 ');
+}
+// The block for Arick's Monday email: only what is new since the last check.
+function healthEmailHTML(r) {
+  const f = 'font-family:Arial,sans-serif;font-size:13px;color:#22384c;line-height:1.5';
+  if (!r.ok) return '<div style="' + f + '"><b>CRM data health:</b> not checked, ' + esc(r.reason) + '.</div>';
+  const parts = Object.keys(HEALTH_LABELS).map(k => {
+    const items = r.lists[k].filter(i => r.since ? i.isNew : k === 'cameBack');
+    if (!items.length) return '';
+    return '<div style="margin-top:8px"><b>' + esc(HEALTH_LABELS[k][0]) + ': ' + items.length + ' new</b> <span style="color:#687d92">(' + r.lists[k].length + ' in total)</span><ul style="margin:3px 0 0 18px;padding:0">' +
+      items.slice(0, 10).map(i => '<li>' + esc(i.text) + '</li>').join('') + (items.length > 10 ? '<li>' + (items.length - 10) + ' more in the CRM</li>' : '') + '</ul></div>';
+  }).join('');
+  return '<div style="' + f + '"><b style="font-size:14px">CRM data health</b> <span style="color:#687d92">' + (r.since ? 'changes since ' + esc(_shortDate(r.since)) : 'first check') + '</span>' +
+    (parts || '<div style="margin-top:6px">Nothing new to clean up.</div>') +
+    '<div style="margin-top:8px;color:#687d92">' + esc(_healthStatsLine(r)) + '. Full list: CRM, "Data health" at the top.</div></div>';
+}
+async function openHealth() {
+  const body = document.getElementById('healthBody');
+  body.innerHTML = '<div style="font-size:14px">Reading the workbook\u2026 about 10 seconds.</div>';
+  document.getElementById('healthModal').classList.add('open');
+  let r; try { r = await runHealthCheck(); } catch (e) { console.error(e); r = { ok: false, reason: 'something went wrong' }; }
+  if (!r.ok) { body.innerHTML = '<div style="font-size:14px">Not checked: ' + esc(r.reason) + '. Try again in a minute.</div>'; return; }
+  body.innerHTML = '<div style="font-size:13px;color:var(--muted);line-height:1.5">' + esc(_healthStatsLine(r)) + '</div>' +
+    Object.keys(HEALTH_LABELS).map(k => {
+      const it = r.lists[k], nw = it.filter(i => i.isNew).length;
+      if (!it.length) return '<div style="border:1px solid var(--border);border-radius:9px;padding:9px 13px;font-size:13.5px;color:var(--muted)">\u2713 ' + esc(HEALTH_LABELS[k][0]) + ': none</div>';
+      return '<details style="border:1px solid var(--border);border-left:4px solid ' + (k === 'cameBack' ? '#d8443a' : '#e8a13a') + ';border-radius:9px;padding:9px 13px;background:#fff"><summary style="cursor:pointer;font-weight:700;font-size:13.5px">' + esc(HEALTH_LABELS[k][0]) + ': ' + it.length + (nw ? ' <span style="color:#d8443a">(' + nw + ' new)</span>' : '') + '</summary>' +
+        (HEALTH_LABELS[k][1] ? '<div style="font-size:12px;color:var(--muted);margin:4px 0">' + esc(HEALTH_LABELS[k][1]) + '</div>' : '') +
+        it.map(i => '<div style="font-size:12.5px;line-height:1.5;padding:6px 0;border-top:1px solid var(--border)">' + (i.isNew ? '<b style="color:#d8443a">New</b> ' : '') + esc(i.text) +
+          i.ids.map((id, n) => ' <a href="#" data-health-id="' + esc(id) + '" style="color:var(--blue-2);font-weight:700;white-space:nowrap">Open' + (i.ids.length > 1 ? ' ' + (n + 1) : '') + '</a>').join('') + '</div>').join('') + '</details>';
+    }).join('');
+  body.querySelectorAll('[data-health-id]').forEach(a => a.onclick = e => { e.preventDefault(); closeHealth(); openContactFromDash(a.dataset.healthId); });
+}
+function closeHealth() { document.getElementById('healthModal').classList.remove('open'); }
+function showHealthLink() { document.getElementById('navHealth').style.display = authOK() && currentUserName() === 'Arick' ? '' : 'none'; }
+showHealthLink();
 
 // Boot: shell is already rendered above; now gate on auth.
 if (authOK()) {
