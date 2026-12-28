@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Tacoma Energy — Sales CRM (v146 · rep pages: 3 columns, no duplicate cards)</title>
+<title>Tacoma Energy — Sales CRM (v147 · every hot lead listed, going-cold ones split out)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -2973,13 +2973,38 @@ function _fuStrip(){
   return `<div data-fu-strip style='border:1px solid ${bd};border-radius:8px;padding:5px 14px;background:${bg};margin:5px 0;font-size:12px;line-height:1.35'>`+
     `<b style='font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:#0c2d47'>\u23f0 Overdue follow-ups: ${tot}</b> &nbsp;${parts.join(' \u00b7 ')} <span style='color:#687d92'>&nbsp;\u00b7&nbsp; ${week} due this week</span></div>`;
 }
-function _hotList(){
-  var hot=sortHotStaleFirst(getContacts().filter(function(c){return c.active && c.hot;}));   // v126: stale first
-  if(!hot.length) return `<div style='color:#a9b7c6;font-size:12px;margin:2px 0 10px'>none currently flagged</div>`;
-  var HOTCAP=8;   // page 1 must stay one page; the list grows with the data
-  var li=hot.slice(0,HOTCAP).map(function(c){ var nm=((c.first||'')+' '+(c.last||'')).trim()||'(unknown)'; var lt=lastTouch(c.contactId); var rep=lt?lt.rep:'Unassigned'; var loc=[c.city,c.state].filter(Boolean).join(', '); var a=hotAge(c.contactId); var ac=a.level==='stale'?'color:#d64545;font-weight:700':a.level==='aging'?'color:#c27c0e;font-weight:700':'color:#687d92'; var age=`<span data-hot-age='${a.days===null?'':a.days}' style='${ac}'>${a.days===null?'no touches yet':'last touch '+a.days+'d ago'}</span>`; return `<li style='margin:1px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'><b>${esc(nm)}</b> \u00b7 ${age} \u00b7 ${esc(c.company||'')}${loc?` (${esc(loc)})`:''} <span style='color:#687d92'>\u2014 ${esc(rep)}</span></li>`; }).join('');
-  var more=hot.length>HOTCAP?`<li style='color:#687d92;list-style:none'>+${hot.length-HOTCAP} more \u2014 see the Hot Leads tab</li>`:'';
-  return `<ul style='font-size:12px;margin:2px 0 10px 16px;padding-left:16px;max-width:100%'>${li}${more}</ul>`;
+// v147 (Arick 2026-12-28: "need to have all of these listed... separate these when
+// the last touch has been too long ago"): every hot lead is listed, in two boxes.
+// "Going cold" = hotAge level 'stale' (no touch in over 30 days, or never touched).
+// lvl squeezes the lists so page 1 stays one printed page: 1 = tighter lines,
+// 2 = two columns, 3 = names run together on wrapped lines, 4 = smaller, rep left
+// off. Nobody is dropped.
+function _hotBoxes(lvl){
+  lvl=lvl||0;
+  var hot=sortHotStaleFirst(getContacts().filter(function(c){return c.active && c.hot;}));
+  var cold=hot.filter(function(c){ return hotAge(c.contactId).level==='stale'; });
+  var warm=hot.filter(function(c){ return hotAge(c.contactId).level!=='stale'; });
+  var item=function(c){
+    var nm=((c.first||'')+' '+(c.last||'')).trim()||'(unknown)', lt=lastTouch(c.contactId), rep=lt?lt.rep:'Unassigned';
+    var loc=[c.city,c.state].filter(Boolean).join(', '), a=hotAge(c.contactId);
+    var ac=a.level==='stale'?'color:#d64545;font-weight:700':a.level==='aging'?'color:#c27c0e;font-weight:700':'color:#687d92';
+    var txt=a.days===null?'no touches yet':(lvl>=2?a.days+'d':'last touch '+a.days+'d ago');
+    return `<b>${esc(nm)}</b> \u00b7 <span data-hot-age='${a.days===null?'':a.days}' style='${ac}'>${txt}</span> \u00b7 ${esc(c.company||'')}${loc&&lvl<3?` (${esc(loc)})`:''}${lvl<4?` <span style='color:#687d92'>\u2014 ${esc(rep)}</span>`:''}`;
+  };
+  var list=function(cs){
+    if(!cs.length) return `<div style='color:#a9b7c6;font-size:12px'>none currently flagged</div>`;
+    if(lvl>=3) return `<div style='font-size:${lvl>=4?10:11}px;line-height:${lvl>=4?1.25:1.4}'>`+cs.map(function(c){ return `<span data-hot-lead>${item(c)}</span>`; }).join(' &nbsp;|&nbsp; ')+`</div>`;
+    var one='white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    if(lvl===2){ var rows=''; for(var k=0;k<cs.length;k+=2) rows+='<tr>'+[cs[k],cs[k+1]].map(function(c){ return `<td style='width:50%;padding:0 8px 0 0;font-size:11px;line-height:1.35;vertical-align:top'>${c?`<span data-hot-lead>${item(c)}</span>`:''}</td>`; }).join('')+'</tr>';
+      return `<table width='100%' style='border-collapse:collapse;table-layout:fixed'>${rows}</table>`; }
+    return cs.map(function(c){ return `<div data-hot-lead style='font-size:12px;line-height:${lvl?'1.2':'1.35'};padding-left:16px;${one}'>${item(c)}</div>`; }).join('');
+  };
+  var box=function(attr,bd,bg,col,title,sub,cs){
+    return `<div ${attr} style='border:1px solid ${bd};border-radius:8px;padding:${lvl?'4px':'5px'} 14px;background:${bg};margin:5px 0'>`+
+      `<div style='font-size:11px;font-weight:700;color:${col};margin-bottom:2px'><span style='text-transform:uppercase;letter-spacing:.4px'>${title} (${cs.length})</span> <span style='font-weight:400;color:#687d92'>${sub}</span></div>${list(cs)}</div>`;
+  };
+  return (cold.length ? box('data-hot-cold','#f3c4bf','#fdf3f2','#a8322a','\u26a0\ufe0f Hot leads going cold','\u2014 no touch in over 30 days',cold) : '')+
+    box('data-hot-warm','#f0dcc4','#fffaf3','#b5711f','\ud83d\udd25 Hot leads','\u2014 touched in the last 30 days',warm);
 }
 function _breakdownTable(keyFn, colLabel, topN){
   var byId=contactIndex();
@@ -3312,10 +3337,7 @@ function buildReportHTML(){
   // rows in the table above, and the 8-week chart below shows the week-over-week
   // direction better than a "+22 vs last week" badge did. Hot leads gets the
   // full width, so names and builders stop wrapping.
-  html+=`<div style='border:1px solid #f0dcc4;border-radius:8px;padding:6px 14px;background:#fffaf3;margin:5px 0'>
-      <div style='font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:#b5711f;margin-bottom:4px'>\ud83d\udd25 Hot leads (${_hotFor(null)})</div>
-      ${_hotList()}
-    </div>`;
+  html+='<!--HOT-->';   // v147: filled in below, once page 1 can be measured
   html+=_fuStrip();   // v130
 
   // Trajectory — turns this week's number into a direction the CEO can read
@@ -3324,6 +3346,8 @@ function buildReportHTML(){
 
   // ================= PAGE 2 — BY REP =================
   html+=`</div>`;
+  var _page1=html;   // v147: page 1 fits one printed page however many hot leads there are
+  html=_fitOnePage(function(lvl){ return _page1.replace('<!--HOT-->', function(){ return _hotBoxes(lvl); }); });
   html+=`<div>`;
   var _repPageNo = 2;   // team is page 1; each rep takes the next number
   // Include anyone who actually logged a touch, not just the hardcoded reps —
